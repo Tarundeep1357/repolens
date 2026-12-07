@@ -1,0 +1,51 @@
+{
+  "model": "TF-IDF word unigram/bigram + logistic regression",
+  "dataset": "False-Positive-Community/open-malicious-code-benchmark",
+  "dataset_commit": "f0722971eddb654c308106c9086ff69da5b0484b",
+  "dataset_license": "BSD-2-Clause (benchmark repository; package licenses/labels remain dataset-specific)",
+  "labels": "package-level benign/malicious; only Python and JavaScript package archives",
+  "split": {
+    "method": "stratified package-level holdout",
+    "seed": 42,
+    "train_packages": 600,
+    "test_packages": 200
+  },
+  "coverage": {
+    "manifest_rows": 800,
+    "loaded": 800,
+    "without_text": 0,
+    "skipped": 0,
+    "malicious": 400,
+    "benign": 400,
+    "dataset_commit": "f0722971eddb654c308106c9086ff69da5b0484b",
+    "package_coverage": 1.0
+  },
+  "threshold": 0.5,
+  "metrics": {
+    "accuracy": 0.955,
+    "precision": 1.0,
+    "recall": 0.91,
+    "f1": 0.9528795811518325,
+    "roc_auc": 0.9692,
+    "confusion_matrix_labels_benign_malicious": [
+      [
+        100,
+        0
+      ],
+      [
+        9,
+        91
+      ]
+    ]
+  },
+  "limitations": [
+    "Experimental research signal, not a malware verdict or safety guarantee.",
+    "The benchmark has 800 selected Python/JavaScript packages; some file labels were generated with expert and LLM review.",
+    "The random package-level holdout is not a time-split or independent real-world validation set.",
+    "Packages without readable selected source/config files are excluded; report coverage before interpreting metrics.",
+    "This model does not support other languages, binaries, runtime behavior, or full dependency-resolution semantics."
+  ],
+  "trained_at": "2026-12-07T14:45:59.185230+00:00",
+  "seed": 42,
+  "runtime_inference_max_abs_error": 1.6653345369377348e-15
+}
