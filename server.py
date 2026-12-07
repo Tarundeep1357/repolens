@@ -1,0 +1,691 @@
+#!/usr/bin/env python3
+"""RepoLens MVP: public GitHub repository review, with no code execution."""
+from __future__ import annotations
+
+import io
+import json
+import os
+import re
+import hashlib
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
+from email import policy
+from email.parser import BytesParser
+from datetime import datetime, timezone
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+MAX_BODY = 12_000
+MAX_FILES = 2_000
+MAX_FILE_BYTES = 512_000
+MAX_LOCKFILE_BYTES = 2 * 1024 * 1024
+MAX_TOTAL_SOURCE_BYTES = 32 * 1024 * 1024
+SOURCE_SUFFIXES = (".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".go", ".java", ".kt", ".rs", ".rb", ".php", ".cs", ".c", ".h", ".cpp", ".hpp", ".sh", ".yaml", ".yml", ".toml", ".json", ".xml", ".properties", ".gradle", ".tf", ".ps1", ".bat", ".cmd", ".dockerfile")
+SKIP_DIRS = {".git", "node_modules", "vendor", "dist", "build", "target", "coverage", ".venv"}
+MAX_ZIP_BYTES = 8 * 1024 * 1024
+MAX_UNPACKED_BYTES = 32 * 1024 * 1024
+MAX_ZIP_ENTRIES = 2_000
+_hits: dict[str, list[float]] = {}
+_hit_lock = threading.Lock()
+_osv_cache: dict[str, tuple[float, list[dict], str]] = {}
+_osv_lock = threading.Lock()
+
+try:
+    import tomllib
+except ImportError:  # Python < 3.11 can still run the web app and other checks.
+    tomllib = None
+
+
+class ScanError(Exception):
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.status = status
+
+
+def parse_repo_url(value: str) -> tuple[str, str]:
+    try:
+        parsed = urllib.parse.urlsplit(value.strip())
+    except ValueError as exc:
+        raise ScanError("Enter a valid public GitHub repository URL.") from exc
+    parts = [part for part in parsed.path.strip("/").split("/") if part]
+    if (parsed.scheme != "https" or parsed.hostname not in {"github.com", "www.github.com"}
+            or len(parts) != 2 or parsed.query or parsed.fragment
+            or any(part in {".", ".."} for part in parts)):
+        raise ScanError("Use a public repository URL like https://github.com/owner/repository.")
+    owner, repo = parts
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", owner) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", repo):
+        raise ScanError("That repository URL contains unsupported characters.")
+    return owner, repo.removesuffix(".git")
+
+
+def limited(ip: str) -> bool:
+    now = time.time()
+    with _hit_lock:
+        recent = [stamp for stamp in _hits.get(ip, []) if now - stamp < 60]
+        if len(recent) >= 8:
+            _hits[ip] = recent
+            return False
+        recent.append(now)
+        _hits[ip] = recent
+        return True
+
+
+def get_json(url: str) -> dict:
+    request = urllib.request.Request(url, headers={
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "RepoLens-MVP/0.1",
+    })
+    try:
+        with urllib.request.urlopen(request, timeout=14) as response:
+            if response.headers.get("Content-Length", "0").isdigit() and int(response.headers["Content-Length"]) > 5_000_000:
+                raise ScanError("GitHub returned an unexpectedly large response.", 502)
+            return json.loads(response.read(5_000_001))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            raise ScanError("Repository not found or not public. Private repositories are not supported in this MVP.", 404)
+        if exc.code == 403 or exc.code == 429:
+            raise ScanError("GitHub's public API limit was reached. Try again later or configure a GitHub token before deployment.", 429)
+        raise ScanError(f"GitHub could not return repository data (HTTP {exc.code}).", 502)
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        raise ScanError("Could not reach GitHub. Check the connection and try again.", 502) from exc
+
+
+def get_text(url: str, max_bytes: int = MAX_FILE_BYTES) -> tuple[str, bool]:
+    req = urllib.request.Request(url, headers={"User-Agent": "RepoLens-MVP/0.1", "Accept": "application/vnd.github+json"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as response:
+            data = response.read(max_bytes + 1)
+        if len(data) > max_bytes:
+            return "", False
+        return data.decode("utf-8", errors="replace"), True
+    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError):
+        return "", False
+
+
+def fetch_scorecard(owner: str, repo: str) -> tuple[dict | None, str]:
+    url=f"https://api.scorecard.dev/projects/github.com/{urllib.parse.quote(owner,safe='')}/{urllib.parse.quote(repo,safe='')}"
+    req=urllib.request.Request(url,headers={"Accept":"application/json","User-Agent":"RepoLens-MVP/0.2"})
+    try:
+        with urllib.request.urlopen(req,timeout=8) as response:
+            result=json.loads(response.read(1_000_001))
+        if not isinstance(result,dict) or not isinstance(result.get("checks"),list):
+            return None,"invalid_response"
+        return result,"published"
+    except urllib.error.HTTPError as exc:
+        return (None,"not_published") if exc.code==404 else (None,"unavailable")
+    except (urllib.error.URLError,TimeoutError,json.JSONDecodeError,OSError):
+        return None,"unavailable"
+
+
+FIT_STOP_WORDS = {"a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "how", "in", "into", "is", "it", "of", "on", "or", "that", "the", "their", "this", "to", "use", "using", "with", "your", "project", "build", "building", "code", "tool", "library", "app", "application", "software", "repo", "repository", "support", "simple", "easy", "make", "create", "help"}
+STACK_ALIASES = {"js": "javascript", "node": "javascript", "node.js": "javascript", "ts": "typescript", "py": "python", "csharp": "c#", "c sharp": "c#", "cpp": "c++", "golang": "go"}
+STACK_SUFFIXES = {"python": (".py", ".pyi"), "javascript": (".js", ".jsx", ".mjs", ".cjs"), "typescript": (".ts", ".tsx", ".mts", ".cts"), "java": (".java",), "go": (".go",), "rust": (".rs",), "c#": (".cs",), "php": (".php",)}
+
+
+def calculate_fit(repo: dict, files: list[tuple[str, str]], goal: str, stack: str, now: datetime | None = None) -> dict:
+    """Calculate a transparent, evidence-backed project fit estimate."""
+    language = str(repo.get("language") or "Unknown")
+    normalized_language = STACK_ALIASES.get(language.strip().lower(), language.strip().lower())
+    requested_stacks = stack if isinstance(stack, list) else str(stack or "").split(",")
+    requested_stacks = [str(item).strip() for item in requested_stacks if str(item).strip()][:8]
+    normalized_stacks = [STACK_ALIASES.get(item.lower(), item.lower()) for item in requested_stacks]
+    goal_terms = {word for word in re.findall(r"[a-z0-9+#.]+", str(goal or "").lower()) if (len(word) >= 3 or word in {"ai", "ml", "go", "c#", "c++"}) and word not in FIT_STOP_WORDS}
+    readme = " ".join(text[:20_000] for path, text in files if path.lower().rsplit("/", 1)[-1].startswith("readme"))
+    project_text = " ".join((str(repo.get("description") or ""), readme)).lower()
+    project_terms = set(re.findall(r"[a-z0-9+#.]+", project_text))
+    matching_terms = sorted(goal_terms & project_terms)
+    purpose_match = round(100 * len(matching_terms) / len(goal_terms)) if goal_terms else None
+    evidence = []
+    if not goal_terms:
+        evidence.append("Add a specific project goal to estimate relevance; no overall fit score is shown without it.")
+    elif matching_terms:
+        evidence.append("Exact goal terms found in the repository description or README: " + ", ".join(matching_terms[:8]) + ".")
+    else:
+        evidence.append("No exact goal terms were found in the repository description or README.")
+
+    stack_status = []
+    for stack_name, normalized_stack in zip(requested_stacks, normalized_stacks):
+        suffixes = STACK_SUFFIXES.get(normalized_stack, ())
+        compatible_files = [path for path, _text in files if suffixes and path.lower().endswith(suffixes)]
+        if normalized_language == normalized_stack:
+            status = "primary_language_matches"
+            evidence.append(f"GitHub lists {language} as the primary language, matching requested stack {stack_name}.")
+        elif compatible_files:
+            status = "source_files_found"
+            evidence.append(f"Found {len(compatible_files)} {stack_name} source files, although GitHub lists {language} as the primary language.")
+        elif language != "Unknown":
+            status = "no_matching_source_seen"
+            evidence.append(f"The primary language is {language}; no {stack_name} source files were found in the inspected set. This is a mismatch signal, not proof integration is impossible.")
+        else:
+            status = "unknown"
+            evidence.append(f"The repository language is unknown and no inspected {stack_name} files confirmed compatibility.")
+        stack_status.append({"stack": stack_name, "status": status, "files_found": len(compatible_files)})
+
+    maintenance = None
+    if repo.get("archived"):
+        maintenance = "archived"
+        evidence.append("GitHub marks this repository as archived.")
+    elif repo.get("pushed_at"):
+        try:
+            timestamp = datetime.fromisoformat(str(repo["pushed_at"]).replace("Z", "+00:00"))
+            reference = now or datetime.now(timezone.utc)
+            age_days = max(0, (reference - timestamp).days)
+            maintenance = "recent" if age_days <= 90 else "within_year" if age_days <= 365 else "within_two_years" if age_days <= 730 else "older"
+            evidence.append(f"Last push was {age_days} days ago; this measures activity only, not maintainer quality or project health.")
+        except (ValueError, TypeError):
+            evidence.append("GitHub did not provide a parseable last-push date; maintenance is not rated.")
+    else:
+        evidence.append("No last-push date is available; maintenance is not rated.")
+
+    return {
+        "score": None,
+        "summary": "Signals only; no overall fit score is calculated.",
+        "goal": str(goal or "")[:180],
+        "stack": ", ".join(requested_stacks),
+        "language": language,
+        "purpose_match": purpose_match,
+        "stack_match": stack_status,
+        "maintenance": maintenance,
+        "matching_terms": matching_terms[:8],
+        "evidence": evidence,
+        "scoring_method": "Goal overlap counts exact words found in the repository description or README. Stack status uses GitHub's primary-language label and inspected source-file extensions. Maintenance uses the last-push date or archived status. These are separate clues; they are not combined into a fit or necessity score.",
+    }
+
+
+LOCKFILE_NAMES = {"package-lock.json", "npm-shrinkwrap.json", "poetry.lock", "uv.lock", "cargo.lock", "composer.lock"}
+
+
+def file_priority(path: str) -> tuple[int, str]:
+    low=path.lower();base=low.rsplit("/",1)[-1]
+    if low.startswith(".github/workflows/"): return (0,path)
+    if base in LOCKFILE_NAMES: return (1,path)
+    if base in {"package.json","requirements.txt","pyproject.toml","go.mod","pom.xml","build.gradle","dockerfile"}: return (2,path)
+    if base.startswith("readme") or base.startswith("license"): return (3,path)
+    return (4,path)
+
+
+def finding(level: str, title: str, detail: str, path: str, evidence: str = "") -> dict:
+    return {"severity": level, "title": title, "detail": detail, "path": path, "evidence": evidence[:260]}
+
+
+def redact(text: str) -> str:
+    text = re.sub(r"(?i)(token|secret|password|api[_-]?key)\s*[:=]\s*['\"]?[^\s'\"]{6,}", r"\1=[REDACTED]", text)
+    text = re.sub(r"\b(?:gh[pousr]_[A-Za-z0-9_]{12,}|sk-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16})\b", "[REDACTED CREDENTIAL-LIKE VALUE]", text)
+    text = re.sub(r"\b(?:AIza[0-9A-Za-z_-]{30,}|xox[baprs]-[A-Za-z0-9-]{20,}|glpat-[A-Za-z0-9_-]{20,}|sk_live_[A-Za-z0-9]{16,})\b", "[REDACTED CREDENTIAL-LIKE VALUE]", text)
+    return text
+
+
+def dependency_queries(files: list[tuple[str, str]], limit: int = 120) -> list[dict]:
+    """Extract exact versions from lockfiles only; floating manifest ranges are not resolvable here."""
+    packages: dict[tuple[str, str, str], dict] = {}
+    for path, text in files:
+        base = path.lower().rsplit("/", 1)[-1]
+        try:
+            if base in {"package-lock.json", "npm-shrinkwrap.json"}:
+                data = json.loads(text)
+                entries = data.get("packages", {}) if isinstance(data, dict) else {}
+                for location, item in entries.items():
+                    if not isinstance(item, dict) or not item.get("version") or not location:
+                        continue
+                    version=str(item["version"])
+                    if not re.fullmatch(r"v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?",version):
+                        continue
+                    name = item.get("name")
+                    marker = "node_modules/"
+                    if not name and marker in location:
+                        name = location.rsplit(marker, 1)[-1]
+                    if name:
+                        key = ("npm", str(name), version)
+                        packages[key] = {"package": {"name": key[1], "ecosystem": "npm"}, "version": key[2], "name": key[1], "version_label": key[2], "lockfile": path}
+                if not entries and isinstance(data, dict):
+                    def visit_deps(deps):
+                        if not isinstance(deps, dict): return
+                        for name, item in deps.items():
+                            if isinstance(item, dict) and item.get("version"):
+                                key=("npm",str(name),str(item["version"]))
+                                packages[key]={"package":{"name":key[1],"ecosystem":"npm"},"version":key[2],"name":key[1],"version_label":key[2],"lockfile":path}
+                                visit_deps(item.get("dependencies"))
+                    visit_deps(data.get("dependencies"))
+            elif base == "requirements.txt":
+                for line in text.splitlines():
+                    match = re.match(r"\s*([A-Za-z0-9_.-]+)(?:\[[^]]+\])?\s*==\s*([A-Za-z0-9_.+!-]+)", line)
+                    if match:
+                        name, version = match.groups(); key=("PyPI",name.lower().replace("_","-"),version)
+                        packages[key]={"package":{"name":key[1],"ecosystem":"PyPI"},"version":version,"name":name,"version_label":version,"lockfile":path}
+            elif base in {"poetry.lock", "uv.lock", "cargo.lock"} and tomllib:
+                data=tomllib.loads(text)
+                for item in data.get("package", []):
+                    name,version=item.get("name"),item.get("version")
+                    if not name or not version: continue
+                    source=item.get("source")
+                    if base=="cargo.lock" and not str(source or "").startswith("registry+"): continue
+                    if base in {"poetry.lock","uv.lock"} and isinstance(source,dict) and source.get("type") in {"git","directory","file"}: continue
+                    ecosystem="crates.io" if base=="cargo.lock" else "PyPI"
+                    key=(ecosystem,str(name),str(version))
+                    packages[key]={"package":{"name":key[1],"ecosystem":ecosystem},"version":key[2],"name":key[1],"version_label":key[2],"lockfile":path}
+            elif base == "composer.lock":
+                data=json.loads(text)
+                for item in data.get("packages", []) + data.get("packages-dev", []):
+                    name,version=item.get("name"),str(item.get("version", "")).lstrip("v")
+                    if name and version:
+                        key=("Packagist",str(name),version)
+                        packages[key]={"package":{"name":key[1],"ecosystem":"Packagist"},"version":version,"name":name,"version_label":version,"lockfile":path}
+        except (ValueError, TypeError, AttributeError, KeyError):
+            continue
+    return list(packages.values())[:limit]
+
+
+def osv_matches(queries: list[dict]) -> tuple[list[dict], str]:
+    if not queries:
+        return [], "not_available"
+    cache_key=hashlib.sha256(json.dumps([{k:v for k,v in q.items() if k in {"package","version"}} for q in queries],sort_keys=True).encode()).hexdigest()
+    now=time.time()
+    with _osv_lock:
+        cached=_osv_cache.get(cache_key)
+        if cached and now-cached[0] < 3600:
+            return cached[1], cached[2]
+    payload={"queries":[{"package":q["package"],"version":q["version"]} for q in queries]}
+    req=urllib.request.Request("https://api.osv.dev/v1/querybatch",data=json.dumps(payload).encode(),headers={"Content-Type":"application/json","Accept":"application/json","User-Agent":"RepoLens-MVP/0.2"},method="POST")
+    try:
+        with urllib.request.urlopen(req,timeout=18) as response:
+            data=json.loads(response.read(5_000_001))
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
+        return [], "unavailable"
+    results=data.get("results",[])
+    ids=[]
+    capped=False
+    for query,result in zip(queries,results):
+        for vuln in result.get("vulns",[]) if isinstance(result,dict) else []:
+            vuln_id=vuln.get("id")
+            if vuln_id:
+                if len(ids)<30: ids.append((vuln_id,query))
+                else: capped=True
+    unique={}
+    for vuln_id,query in ids:
+        unique.setdefault(vuln_id,query)
+    def detail(pair):
+        vuln_id,query=pair
+        req=urllib.request.Request("https://api.osv.dev/v1/vulns/"+urllib.parse.quote(vuln_id,safe=""),headers={"Accept":"application/json","User-Agent":"RepoLens-MVP/0.2"})
+        try:
+            with urllib.request.urlopen(req,timeout=10) as response: record=json.loads(response.read(500_001))
+        except (urllib.error.URLError,TimeoutError,json.JSONDecodeError,OSError): record={"id":vuln_id}
+        return record,query
+    advisory_pairs=list(unique.items())
+    if len(advisory_pairs)>20: capped=True
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        records=list(pool.map(detail,advisory_pairs[:20]))
+    findings=[]
+    for record,query in records:
+        vuln_id=record.get("id","OSV advisory")
+        severity="review"
+        score=None
+        severity_name=""
+        for sev in record.get("severity",[]) or []:
+            raw=sev.get("score","")
+            if re.fullmatch(r"\d+(?:\.\d+)?",str(raw)):
+                try: score=float(raw)
+                except ValueError: pass
+        database_severity=(record.get("database_specific") or {}).get("severity","")
+        if isinstance(database_severity,str): severity_name=database_severity.upper()
+        if (score is not None and score>=7.0) or severity_name in {"HIGH","CRITICAL"}: severity="high"
+        summary=record.get("summary") or "Known vulnerability advisory matches this exact locked dependency version. Review the affected ranges and upgrade guidance."
+        synopsis=f"{query['name']} {query['version_label']} matches {vuln_id} in OSV's advisory database. Confirm that the vulnerable range applies to your use and update to a fixed version."
+        synopsis+=f" Advisory summary: {summary[:240]}"
+        if score is not None: synopsis+=f" Reported CVSS score: {score:g}."
+        findings.append(finding(severity,f"Known dependency advisory: {vuln_id}",synopsis,query["lockfile"],f"{query['name']}@{query['version_label']} · https://osv.dev/vulnerability/{urllib.parse.quote(vuln_id,safe='')}"))
+    result_status="limited" if capped or len(queries)>=120 else "complete"
+    with _osv_lock:
+        if len(_osv_cache)>300: _osv_cache.clear()
+        _osv_cache[cache_key]=(now,findings,result_status)
+    return findings, result_status
+
+
+def analyze(repo: dict, files: list[tuple[str, str]], goal: str, stack: str, tree_truncated: bool, scorecard: dict | None = None, scorecard_status: str = "not_applicable", scan_meta: dict | None = None) -> dict:
+    scan_meta = scan_meta or {}
+    findings: list[dict] = []
+    for path, text in files:
+        low = path.lower()
+        if low.endswith("package.json"):
+            try:
+                package = json.loads(text)
+            except json.JSONDecodeError:
+                package = {}
+            scripts = package.get("scripts", {}) if isinstance(package, dict) else {}
+            for name in ("preinstall", "install", "postinstall", "prepare"):
+                command = scripts.get(name, "") if isinstance(scripts, dict) else ""
+                if not isinstance(command, str) or not command:
+                    continue
+                if re.search(r"\b(curl|wget|Invoke-WebRequest|certutil|bitsadmin)\b|https?://", command, re.I):
+                    findings.append(finding("review", f"'{name}' script makes a network request", "Review the destination and any downloaded code before installing. Network access in an install hook is a signal to inspect, not proof of malware.", path, redact(f"{name}: {command}")))
+                if re.search(r"\b(base64|eval|child_process|powershell|chmod\s+\+x)\b", command, re.I):
+                    findings.append(finding("review", f"'{name}' script runs a powerful command", "Install-time commands can execute on your machine. Check why the project needs this command.", path, redact(f"{name}: {command}")))
+        if ".github/workflows/" in low:
+            if re.search(r"(?m)^\s*permissions:\s*write-all\s*$", text):
+                findings.append(finding("review", "Workflow requests broad write permissions", "GitHub Actions jobs should request only the permissions each job needs.", path, "permissions: write-all"))
+            if re.search(r"uses:\s*[\w.-]+/[\w.-]+@(main|master|v\d+)\s*(?:#.*)?$", text, re.M):
+                findings.append(finding("review", "Workflow action is not pinned to a commit", "A mutable tag or branch can change later. Pin third-party actions to a full commit SHA where practical.", path, "uses: owner/action@vX (example pattern)"))
+            if re.search(r"\$\{\{\s*github\.event\.(?:issue|pull_request|comment|review_comment).*\}\}.*\brun:", text, re.I | re.S):
+                findings.append(finding("review", "Review workflow shell interpolation", "Untrusted event text interpolated into a shell command can create command-injection risk. Confirm inputs are passed safely.", path, "Inspect expressions in run steps."))
+    code_patterns = [
+        (r"\beval\s*\(", "Dynamic eval call", "Review whether untrusted input can reach this dynamic code execution sink."),
+        (r"\bexec\s*\(", "Dynamic exec call", "Review whether untrusted input can reach this dynamic code execution sink."),
+        (r"\bsubprocess\.(?:run|Popen|call)\s*\([^\n)]*shell\s*=\s*True", "Subprocess uses shell=True", "Shell command construction can be unsafe when any part is influenced by user input."),
+        (r"\bos\.system\s*\(", "Operating-system shell command", "Review command construction and input validation around this shell call."),
+        (r"\bpickle\.(?:load|loads)\s*\(", "Python pickle deserialization", "Untrusted pickle data can execute code during deserialization. Only load data from trusted sources."),
+        (r"\byaml\.load\s*\(", "YAML load call", "Use a safe YAML loader for untrusted data and verify the selected loader."),
+        (r"\bchild_process\.(?:exec|execSync)\s*\(", "Node.js shell execution call", "Review command construction and input validation around this child-process call."),
+        (r"\b(?:Invoke-Expression|IEX)\b", "PowerShell dynamic execution", "PowerShell can execute dynamically assembled commands; trace the source and trust of the command text."),
+        (r"\b(?:curl|wget|Invoke-WebRequest)\b[^\n]{0,180}\|\s*(?:sh|bash)\b|\b(?:curl|wget)\b[^\n]{0,180}&&[^\n]{0,100}\b(?:sh|bash)\b", "Downloaded content may be run as a script", "This install or source line appears to download content and pass it to a shell. Verify the host and exact content before execution."),
+        (r"\b(?:xmrig|stratum\+tcp|wallet\.dat|cryptominer)\b", "Cryptocurrency mining or wallet indicator", "This keyword can appear in documentation or detection tests. Inspect surrounding code and network behavior."),
+    ]
+    code_findings=0
+    for path,text in files:
+        if not path.lower().endswith(SOURCE_SUFFIXES): continue
+        if re.search(r"\b(?:FromBase64String|base64\.b64decode|atob)\s*\(",text,re.I) and re.search(r"\b(?:eval|exec)\s*\(",text,re.I):
+            execution_line=next((line_no for line_no,line in enumerate(text.splitlines(),1) if re.search(r"\b(?:eval|exec)\s*\(",line,re.I)),1)
+            execution_text=text.splitlines()[execution_line-1].strip() if text.splitlines() else "dynamic execution call"
+            findings.append(finding("review","Encoded content reaches dynamic execution","Encoded content and a dynamic execution sink occur in the same file. Verify whether decoded, untrusted content can reach the sink.",path,f"line {execution_line}: {redact(execution_text)}"))
+            code_findings+=1
+        for pattern,title,detail in code_patterns:
+            for line_no,line in enumerate(text.splitlines(),1):
+                if re.search(pattern,line,re.I):
+                    findings.append(finding("review",title,detail,path,f"line {line_no}: {redact(line.strip())}"))
+                    code_findings+=1
+                    break
+            if code_findings>=35: break
+        if code_findings>=35: break
+    secret_patterns = [
+        (r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----", "Private-key marker found", "A private-key header appears in a tracked text file. Rotate it if it is real and remove it from repository history.", "private-key marker"),
+        (r"\bAKIA[0-9A-Z]{16}\b", "AWS access-key pattern found", "A string matches the shape of an AWS access key. It may be a false positive; verify and rotate if real.", "AWS access-key-shaped value [redacted]"),
+        (r"\bgh[pousr]_[A-Za-z0-9_]{20,}\b", "GitHub token-shaped value found", "A string matches the shape of a GitHub token. It may be a false positive; verify and revoke if real.", "GitHub-token-shaped value [redacted]"),
+        (r"\bsk-[A-Za-z0-9_-]{24,}\b", "API-key-shaped value found", "A string resembles a secret API key. It may be a placeholder or false positive; verify and rotate if real.", "API-key-shaped value [redacted]"),
+        (r"\bAIza[0-9A-Za-z_-]{30,}\b", "Google API-key-shaped value found", "A string matches the shape of a Google API key. Verify whether it is restricted and rotate it if exposed.", "Google-key-shaped value [redacted]"),
+        (r"\bxox[baprs]-[A-Za-z0-9-]{20,}\b", "Slack token-shaped value found", "A string matches the shape of a Slack token. Verify and revoke it if real.", "Slack-token-shaped value [redacted]"),
+        (r"\bglpat-[A-Za-z0-9_-]{20,}\b", "GitLab token-shaped value found", "A string matches the shape of a GitLab token. Verify and revoke it if real.", "GitLab-token-shaped value [redacted]"),
+        (r"\bsk_live_[A-Za-z0-9]{16,}\b", "Stripe live-key-shaped value found", "A string matches the shape of a Stripe live secret key. Verify and revoke it if real.", "Stripe-key-shaped value [redacted]"),
+    ]
+    for path, text in files:
+        if path.lower().endswith((".lock", ".sum", ".svg", ".min.js", ".map", "package-lock.json", "npm-shrinkwrap.json", "composer.lock")):
+            continue
+        for pattern, title, detail, evidence in secret_patterns:
+            if re.search(pattern, text):
+                findings.append(finding("high" if title == "Private-key marker found" else "review", title, detail, path, evidence))
+                break
+    if not any(path.lower().endswith("license") or "/license" in path.lower() for path, _ in files):
+        findings.append(finding("info", "No license file found in the inspected files", "Check the repository's licensing terms before using it in a commercial product.", "repository root"))
+    if tree_truncated:
+        findings.append(finding("info", "GitHub truncated the repository file index", "The file tree was larger than GitHub's recursive-tree response limit. Some files may not have been considered.", "repository file index"))
+    if repo.get("archived"):
+        findings.append(finding("review", "Repository is archived", "Archived projects may not receive maintenance or security fixes.", "GitHub repository metadata"))
+    pushed = repo.get("pushed_at")
+    stale_days = None
+    if pushed:
+        try:
+            stale_days = (datetime.now(timezone.utc) - datetime.fromisoformat(pushed.replace("Z", "+00:00"))).days
+        except ValueError:
+            pass
+    if stale_days is not None and stale_days > 730:
+        findings.append(finding("review", "No recent push activity", f"The latest recorded push was about {stale_days // 30} months ago. Quiet projects can still be healthy; check open issues and release history.", "GitHub repository metadata"))
+    queries=dependency_queries(files)
+    dependency_findings,dependency_status=osv_matches(queries)
+    if dependency_status=="complete" and len(queries)>=120: dependency_status="limited"
+    findings.extend(dependency_findings)
+    selected_checks={"Vulnerabilities","Token-Permissions","Pinned-Dependencies","Dangerous-Workflow","Branch-Protection","Signed-Releases","Binary-Artifacts","SAST","Security-Policy","Packaging"}
+    scorecard_checks=[]
+    if scorecard:
+        for check in scorecard.get("checks",[]):
+            name=check.get("name",""); score=check.get("score")
+            if name in selected_checks and isinstance(score,(int,float)):
+                scorecard_checks.append({"name":name,"score":score,"reason":str(check.get("reason", ""))[:220]})
+                if 0<=score<5:
+                    findings.append(finding("review",f"OpenSSF Scorecard: {name} scored {score:g}/10",str(check.get("reason") or "The published check reports a low score; open the source result and review its scope."),"OpenSSF Scorecard published result",f"Result date: {scorecard.get('date','unknown')} · source: {scorecard.get('source','unknown')}"))
+    if dependency_status == "unavailable":
+        findings.append(finding("info","Dependency advisory lookup unavailable","The OSV vulnerability service could not be reached. No claim is made about dependency safety.","dependency analysis"))
+    ml_supported_files=[(path,text) for path,text in files if path.lower().endswith((".py",".pyi",".js",".jsx",".mjs",".cjs",".ts",".tsx"))]
+    ml_status="not_available"
+    ml_probability=None
+    ml_features=0
+    ml_threshold=None
+    try:
+        from model import load_model, predict_files
+        ml_model=load_model()
+        if ml_model and ml_supported_files:
+            ml_probability,ml_features=predict_files(ml_supported_files,ml_model)
+            ml_threshold=float(ml_model.get("threshold",0.5))
+            ml_status="experimental_scored"
+            if ml_probability>=ml_threshold:
+                findings.append(finding("review","Experimental ML model flagged this repository for manual review","A research model trained on selected Python and JavaScript packages found similar text patterns. This is an experimental signal, not proof of malware; inspect the static evidence and repository context.","Repository-level ML model",f"Experimental model score: {ml_probability:.3f} · threshold: {ml_threshold:.2f} · {len(ml_supported_files)} supported source files · model {ml_model.get('version','unknown')}"))
+        elif ml_model:
+            ml_status="unsupported_language_or_no_code"
+    except (OSError,ValueError,TypeError,KeyError,OverflowError):
+        ml_status="model_error"
+    if not findings:
+        findings.append(finding("info", "No configured high-risk patterns detected", "The checks in this MVP did not find a matching signal in the inspected files. This is not proof that the repository is safe.", "inspected files"))
+
+    fit = calculate_fit(repo, files, goal, stack)
+    language = fit["language"]
+    mismatched_stacks = [item["stack"] for item in fit["stack_match"] if item["status"] == "no_matching_source_seen"]
+    if mismatched_stacks:
+        findings.append(finding("info", f"No inspected source files found for: {', '.join(mismatched_stacks)}", f"GitHub lists {language} as the primary language. This is a compatibility clue based on repository metadata and inspected source files, not proof integration is impossible.", "GitHub repository metadata"))
+    counts = {level: sum(1 for item in findings if item["severity"] == level) for level in ("high", "review", "info")}
+    if counts["high"]:
+        verdict = "Investigate before installing"
+    elif counts["review"]:
+        verdict = "Review the findings"
+    else:
+        verdict = "No configured signals found"
+    return {
+        "repository": {"full_name": repo.get("full_name"), "description": repo.get("description"), "url": repo.get("html_url"), "default_branch": repo.get("default_branch"), "language": language, "stars": repo.get("stargazers_count", 0), "forks": repo.get("forks_count", 0), "license": (repo.get("license") or {}).get("spdx_id"), "archived": bool(repo.get("archived")), "pushed_at": pushed, "updated_at": repo.get("updated_at"), "open_issues": repo.get("open_issues_count", 0)},
+        "scanned_at": datetime.now(timezone.utc).isoformat(), "checks": ["tracked source and configuration files", "install scripts", "GitHub Actions permissions", "credential-shaped strings", "license and maintenance signals", "exact-version dependencies checked against OSV", "PowerShell, encoded-execution, and mining indicators"],
+        "layers": {"github_security_alerts":"not_queried","repository_metadata":"complete","static_patterns":"limited" if scan_meta.get("coverage_limited",False) or tree_truncated else "complete","osv_advisories":dependency_status,"exact_dependency_versions_checked":len(queries),"matched_advisories":len(dependency_findings),"scorecard":{"status":scorecard_status,"score":scorecard.get("score") if scorecard else None,"date":scorecard.get("date") if scorecard else None,"source":scorecard.get("source") if scorecard else None,"checks":scorecard_checks},"source_files_inspected":sum(1 for path,_ in files if path.lower().endswith(SOURCE_SUFFIXES)),"candidate_files":scan_meta.get("candidate_files",len(files)),"files_cap":MAX_FILES,"file_read_failures":scan_meta.get("file_read_failures",0),"bytes_inspected":scan_meta.get("bytes_inspected",sum(len(text.encode("utf-8",errors="replace")) for _,text in files)),"commit_sha":scan_meta.get("commit_sha"),"coverage_limited":bool(scan_meta.get("coverage_limited",False) or tree_truncated),"ml_model":{"status":ml_status,"score":ml_probability,"threshold":ml_threshold,"known_features":ml_features,"files_scored":len(ml_supported_files)},"sandbox":"not_run"},
+        "files_inspected": len(files), "tree_truncated": tree_truncated, "findings": findings, "counts": counts,
+        "risk_score": None,
+        "verdict": verdict,
+        "fit": fit,
+        "limitations": ["No score can prove a repository is safe or malicious.", "Only a bounded selection of source and configuration files was inspected.", "OSV checks exact versions found in supported lockfiles; floating ranges and unsupported ecosystems are not checked.", "Supported dependency names and exact versions are sent to OSV for advisory matching.", "The public repository name is queried with OpenSSF Scorecard for its published result; that result can be stale or incomplete.", "GitHub CodeQL, secret-scanning, and other security alerts are not queried; access, enablement, supported patterns, and scan scope vary.", "No build, runtime, malware sandbox, or behavior analysis was performed."],
+    }
+
+
+def scan_github(owner: str, repo_name: str, goal: str, stack: str) -> dict:
+    encoded_owner, encoded_repo = urllib.parse.quote(owner), urllib.parse.quote(repo_name)
+    api = f"https://api.github.com/repos/{encoded_owner}/{encoded_repo}"
+    repo = get_json(api)
+    default_branch = repo.get("default_branch")
+    if not default_branch:
+        raise ScanError("GitHub did not report a default branch for this repository.", 422)
+    branch = get_json(f"{api}/branches/{urllib.parse.quote(default_branch, safe='')}")
+    commit = (branch.get("commit") or {}).get("sha")
+    if not commit:
+        raise ScanError("Could not identify the current repository commit.", 502)
+    tree = get_json(f"{api}/git/trees/{urllib.parse.quote(commit, safe='')}?recursive=1")
+    entries = tree.get("tree", [])
+    include_names = {"package.json", "package-lock.json", "npm-shrinkwrap.json", "poetry.lock", "uv.lock", "cargo.lock", "composer.lock", "pyproject.toml", "requirements.txt", "setup.py", "pom.xml", "build.gradle", "go.mod", "dockerfile", "makefile", "license", "license.md", "readme", "readme.md", "readme.rst", ".env", ".env.example"}
+    candidates = []
+    for item in entries:
+        path = item.get("path", "")
+        lower = path.lower()
+        if item.get("type") != "blob":
+            continue
+        base = lower.rsplit("/", 1)[-1]
+        file_limit=MAX_LOCKFILE_BYTES if base in LOCKFILE_NAMES else MAX_FILE_BYTES
+        if item.get("size",file_limit+1)>file_limit: continue
+        if any(segment in SKIP_DIRS for segment in lower.split("/")):
+            continue
+        is_workflow = lower.startswith(".github/workflows/") and lower.endswith((".yml", ".yaml"))
+        is_source = lower.endswith(SOURCE_SUFFIXES)
+        if base in include_names or is_workflow or is_source:
+            candidates.append(path)
+    candidate_count=len(candidates)
+    # Inspect manifests, workflows, source, and configuration files within explicit limits.
+    candidates.sort(key=file_priority)
+    raw_ref = urllib.parse.quote(commit, safe="")
+    files = []
+    total_bytes=0
+    byte_limit_hit=False
+    def fetch_candidate(path):
+        raw_path = "/".join(urllib.parse.quote(part, safe="") for part in path.split("/"))
+        text,ok = get_text(f"https://raw.githubusercontent.com/{encoded_owner}/{encoded_repo}/{raw_ref}/{raw_path}",MAX_LOCKFILE_BYTES if path.lower().rsplit("/",1)[-1] in LOCKFILE_NAMES else MAX_FILE_BYTES)
+        return path,text,ok
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        fetched=list(pool.map(fetch_candidate,candidates[:MAX_FILES]))
+    file_read_failures=0
+    for path,text,ok in fetched:
+        if not ok:
+            file_read_failures+=1
+            continue
+        if text and total_bytes+len(text.encode("utf-8",errors="replace"))<=MAX_TOTAL_SOURCE_BYTES:
+            files.append((path, text))
+            total_bytes+=len(text.encode("utf-8",errors="replace"))
+        elif text:
+            byte_limit_hit=True
+    scorecard,scorecard_status=fetch_scorecard(owner,repo_name)
+    return analyze(repo, files, goal, stack, bool(tree.get("truncated")),scorecard,scorecard_status,{"candidate_files":candidate_count,"bytes_inspected":total_bytes,"commit_sha":commit,"file_read_failures":file_read_failures,"coverage_limited":candidate_count>MAX_FILES or byte_limit_hit or file_read_failures>0})
+
+
+def scan_zip_payload(body: bytes, content_type: str) -> dict:
+    if len(body) > MAX_ZIP_BYTES + 32_000:
+        raise ScanError("ZIP upload is larger than 8 MB.", 413)
+    headers = f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode("ascii", errors="ignore")
+    message = BytesParser(policy=policy.default).parsebytes(headers + body)
+    upload = next((part for part in message.iter_parts() if part.get_param("name", header="content-disposition") == "file"), None)
+    if upload is None:
+        raise ScanError("Choose a ZIP file to scan.")
+    raw = upload.get_payload(decode=True) or b""
+    if len(raw) > MAX_ZIP_BYTES:
+        raise ScanError("ZIP upload is larger than 8 MB.", 413)
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(raw))
+    except (zipfile.BadZipFile, OSError):
+        raise ScanError("That file is not a readable ZIP archive.")
+    info_list = archive.infolist()
+    if len(info_list) > MAX_ZIP_ENTRIES:
+        raise ScanError("ZIP contains too many entries for this review.", 413)
+    total = sum(item.file_size for item in info_list)
+    if total > MAX_UNPACKED_BYTES:
+        raise ScanError("ZIP expands beyond the 32 MB scan limit.", 413)
+    include_names = {"package.json", "package-lock.json", "npm-shrinkwrap.json", "poetry.lock", "uv.lock", "cargo.lock", "composer.lock", "pyproject.toml", "requirements.txt", "setup.py", "pom.xml", "build.gradle", "go.mod", "dockerfile", "makefile", "license", "license.md", "readme", "readme.md", "readme.rst", ".env", ".env.example"}
+    candidates = []
+    for item in info_list:
+        path = item.filename.replace("\\", "/")
+        pieces = path.split("/")
+        mode = item.external_attr >> 16
+        if path.startswith("/") or any(piece in {"", ".", ".."} for piece in pieces) or (mode & 0o170000) == 0o120000:
+            continue
+        low = path.lower()
+        if any(segment in SKIP_DIRS for segment in low.split("/")):
+            continue
+        base = low.rsplit("/", 1)[-1]
+        file_limit=MAX_LOCKFILE_BYTES if base in LOCKFILE_NAMES else MAX_FILE_BYTES
+        if item.file_size <= file_limit and (base in include_names or low.startswith(".github/workflows/") and low.endswith((".yml", ".yaml")) or low.endswith(SOURCE_SUFFIXES)):
+            candidates.append((item, path))
+    candidates.sort(key=lambda pair:file_priority(pair[1]))
+    files = []
+    total_bytes=0
+    byte_limit_hit=False
+    file_read_failures=0
+    for item, path in candidates[:MAX_FILES]:
+        try:
+            with archive.open(item) as stream:
+                content = stream.read((MAX_LOCKFILE_BYTES if item.file_size>MAX_FILE_BYTES else MAX_FILE_BYTES) + 1)
+            if len(content) <= (MAX_LOCKFILE_BYTES if item.file_size>MAX_FILE_BYTES else MAX_FILE_BYTES) and total_bytes+len(content)<=MAX_TOTAL_SOURCE_BYTES:
+                files.append((path, content.decode("utf-8", errors="replace")))
+                total_bytes+=len(content)
+            elif len(content) <= (MAX_LOCKFILE_BYTES if item.file_size>MAX_FILE_BYTES else MAX_FILE_BYTES):
+                byte_limit_hit=True
+        except (zipfile.BadZipFile, OSError, RuntimeError):
+            file_read_failures+=1
+            continue
+    meta = {"full_name": "Uploaded ZIP review", "description": "Local archive analyzed in memory; not persisted", "html_url": "", "default_branch": "local archive", "language": "Unknown", "stargazers_count": 0, "forks_count": 0, "license": None, "archived": False, "pushed_at": None, "updated_at": None, "open_issues_count": 0}
+    goal = ""
+    stack = ""
+    # Optional form fields are parsed from the same multipart message.
+    for part in message.iter_parts():
+        name = part.get_param("name", header="content-disposition")
+        if name in {"goal", "stack"}:
+            value = (part.get_payload(decode=True) or b"").decode("utf-8", errors="replace")[:180]
+            if name == "goal": goal = value
+            else: stack = value[:80]
+    result = analyze(meta, files, goal, stack, False,scan_meta={"candidate_files":len(candidates),"bytes_inspected":total_bytes,"file_read_failures":file_read_failures,"coverage_limited":len(candidates)>MAX_FILES or byte_limit_hit or file_read_failures>0})
+    result["checks"] = ["uploaded archive analyzed in memory", *result["checks"]]
+    result["limitations"].append("ZIP contents were not stored, but were transmitted to this server for analysis.")
+    return result
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=str(ROOT), **kwargs)
+
+    def end_headers(self):
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        super().end_headers()
+
+    def do_OPTIONS(self):
+        if self.path.startswith("/api/"):
+            self.send_response(204)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "POST, GET, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.end_headers()
+            return
+        self.send_error(404)
+
+    def do_GET(self):
+        if self.path == "/api/health":
+            return self.send_json(200, {"ok": True, "service": "RepoLens MVP", "scan_mode": "public GitHub static analysis and OSV dependency advisories"})
+        return super().do_GET()
+
+    def do_POST(self):
+        if self.path not in {"/api/scan", "/api/scan-zip"}:
+            return self.send_error(404)
+        ip = self.client_address[0]
+        if not limited(ip):
+            return self.send_json(429, {"error": "Scan limit reached for this network. Wait a minute and try again."})
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            limit = MAX_ZIP_BYTES + 32_000 if self.path == "/api/scan-zip" else MAX_BODY
+            if length < 1 or length > limit:
+                raise ScanError("Invalid request size.", 413)
+            if self.path == "/api/scan-zip":
+                result = scan_zip_payload(self.rfile.read(length), self.headers.get("Content-Type", ""))
+            else:
+                payload = json.loads(self.rfile.read(length))
+                if not isinstance(payload, dict):
+                    raise ScanError("Expected a JSON object.")
+                owner, repo_name = parse_repo_url(str(payload.get("url", "")))
+                goal = str(payload.get("goal", ""))[:180]
+                raw_stack = payload.get("stack", "")
+                stack = [str(item)[:40] for item in raw_stack[:8] if str(item).strip()] if isinstance(raw_stack, list) else str(raw_stack)[:320]
+                result = scan_github(owner, repo_name, goal, stack)
+            self.send_json(200, result)
+        except ScanError as exc:
+            self.send_json(exc.status, {"error": str(exc)})
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            self.send_json(400, {"error": "Request must be valid JSON."})
+        except Exception:
+            self.log_error("Unexpected scan error")
+            self.send_json(500, {"error": "The scan failed unexpectedly. Try again later."})
+
+    def send_json(self, status: int, payload: dict):
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        self.wfile.write(data)
+
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", "4173"))
+    host = os.environ.get("HOST", "127.0.0.1")
+    print(f"RepoLens MVP listening on http://{host}:{port}")
+    ThreadingHTTPServer((host, port), Handler).serve_forever()
