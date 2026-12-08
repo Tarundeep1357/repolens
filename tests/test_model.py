@@ -12,7 +12,7 @@ from training.archive_reader import read_package
 class TextModelTests(unittest.TestCase):
     def setUp(self):
         self.model = {
-            "format": "trustpull-tfidf-logreg-v1",
+            "format": "repolens-tfidf-logreg-v1",
             "vocabulary": {"curl": 0, "bash": 1, "steal": 2, "photo": 3},
             "idf": [1.0, 1.0, 1.0, 1.0],
             "weights": [2.0, 2.0, 1.5, -1.0],

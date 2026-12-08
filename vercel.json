@@ -1,0 +1,12 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "api/*.py": {
+      "maxDuration": 300,
+      "includeFiles": "models/trustpull-ml-v1.json"
+    }
+  },
+  "rewrites": [
+    { "source": "/api/scan-zip", "destination": "/api/scan_zip" }
+  ]
+}

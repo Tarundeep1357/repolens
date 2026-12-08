@@ -168,7 +168,7 @@ document.addEventListener('change',(event)=>{
     const name=event.target.files[0].name;
     const file=event.target.files[0];
     if(!name.toLowerCase().endsWith('.zip')){showToast('Choose a .zip archive.');return}
-    if(file.size>8*1024*1024){showToast('ZIP uploads are limited to 8 MB.');return}
+    const isLocal=['localhost','127.0.0.1'].includes(location.hostname);const zipLimitMb=isLocal?8:4;if(file.size>zipLimitMb*1024*1024){showToast(`ZIP uploads are limited to ${zipLimitMb} MB in this preview.`);return}
     const label=document.querySelector('#upload-name');if(label)label.textContent=`Selected: ${name}`;
     scanZip(file);
   }

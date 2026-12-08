@@ -106,7 +106,7 @@ def main() -> int:
     vocab = {term: int(index) for term, index in vectorizer.vocabulary_.items()}
     weights = classifier.coef_[0].tolist()
     model = {
-        "format": "trustpull-tfidf-logreg-v1",
+        "format": "repolens-tfidf-logreg-v1",
         "version": "omcbench-800-v1",
         "threshold": 0.5,
         "vocabulary": vocab,

@@ -31,7 +31,7 @@ def _feature_counts(text: str, vocabulary: dict[str, int]) -> Counter[int]:
 
 def predict_text(text: str, model: dict) -> tuple[float, int]:
     """Return experimental malicious-class probability and known-feature count."""
-    if model.get("format") != "trustpull-tfidf-logreg-v1":
+    if model.get("format") != "repolens-tfidf-logreg-v1":
         raise ValueError("Unsupported TrustPull model format.")
     if not isinstance(text, str):
         text = ""
@@ -66,7 +66,7 @@ def predict_files(files: Iterable[tuple[str, str]], model: dict) -> tuple[float,
     vocabulary = model.get("vocabulary", {})
     idf = model.get("idf", [])
     weights = model.get("weights", [])
-    if model.get("format") != "trustpull-tfidf-logreg-v1" or not isinstance(vocabulary, dict) or len(idf) != len(weights):
+    if model.get("format") != "repolens-tfidf-logreg-v1" or not isinstance(vocabulary, dict) or len(idf) != len(weights):
         raise ValueError("The TrustPull model artifact is malformed or unsupported.")
     counts: Counter[int] = Counter()
     for path, text in files:
@@ -98,6 +98,6 @@ def load_model(path: str | Path = MODEL_PATH) -> dict | None:
             model = json.load(stream)
     except FileNotFoundError:
         return None
-    if model.get("format") != "trustpull-tfidf-logreg-v1":
+    if model.get("format") != "repolens-tfidf-logreg-v1":
         raise ValueError("Unsupported TrustPull model artifact.")
     return model

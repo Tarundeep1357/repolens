@@ -643,17 +643,17 @@ class Handler(SimpleHTTPRequestHandler):
         return super().do_GET()
 
     def do_POST(self):
-        if self.path not in {"/api/scan", "/api/scan-zip"}:
+        if self.path not in {"/api/scan", "/api/scan-zip", "/api/scan_zip"}:
             return self.send_error(404)
         ip = self.client_address[0]
         if not limited(ip):
             return self.send_json(429, {"error": "Scan limit reached for this network. Wait a minute and try again."})
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            limit = MAX_ZIP_BYTES + 32_000 if self.path == "/api/scan-zip" else MAX_BODY
+            limit = MAX_ZIP_BYTES + 32_000 if self.path in {"/api/scan-zip", "/api/scan_zip"} else MAX_BODY
             if length < 1 or length > limit:
                 raise ScanError("Invalid request size.", 413)
-            if self.path == "/api/scan-zip":
+            if self.path in {"/api/scan-zip", "/api/scan_zip"}:
                 result = scan_zip_payload(self.rfile.read(length), self.headers.get("Content-Type", ""))
             else:
                 payload = json.loads(self.rfile.read(length))

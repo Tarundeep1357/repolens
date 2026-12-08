@@ -110,13 +110,22 @@ Google, Apple, email/password, and phone-code sign-in flows are wired to Supabas
 
 TrustPull is a functional MVP, not a production security service. Static pattern checks can miss harmful behavior and can flag benign code. Dependency advisories indicate known published issues, not whether a vulnerable component is exploitable in a specific project. Scorecard data may be absent, stale, or incomplete. A scan does not execute code, inspect binaries, sandbox a build, verify provenance, examine full Git history, resolve every dependency ecosystem, or retrieve private GitHub CodeQL and secret-scanning alerts. A missing finding does not mean a repository is clean. Only public GitHub repositories are supported, and API limits apply.
 
-The scanner bounds source inspection to 2,000 eligible files and 32 MB of text per scan. ZIP reviews are limited to 8 MB compressed, 32 MB expanded, 2,000 entries, and selected text files. Reports indicate when a limit is reached. ZIP contents are processed in memory and are not executed or saved by the server. The experimental TF-IDF/logistic-regression model is a separate, limited signal for supported Python and JavaScript-family files; it is not a malware verdict. See [AI_MODEL_PLAN.md](AI_MODEL_PLAN.md) and [MODEL_TRAINING.md](MODEL_TRAINING.md).
+The scanner bounds source inspection to 2,000 eligible files and 32 MB of text per scan. ZIP reviews are limited to 8 MB compressed locally (4 MB in the Vercel preview), 32 MB expanded, 2,000 entries, and selected text files. Reports indicate when a limit is reached. ZIP contents are processed in memory and are not executed or saved by the server. The experimental TF-IDF/logistic-regression model is a separate, limited signal for supported Python and JavaScript-family files; it is not a malware verdict. See [AI_MODEL_PLAN.md](AI_MODEL_PLAN.md) and [MODEL_TRAINING.md](MODEL_TRAINING.md).
 
 Before unrestricted public use, the service needs production-grade rate limiting, monitoring, deployment hardening, a privacy and retention policy, security review, and incident response. Do not use a TrustPull result as the sole basis for running untrusted code.
 
-## Deploying a preview
+## Deploy a feedback preview on Vercel
 
-The included Dockerfile runs the Python standard-library server and reads the platform's `PORT` environment variable. Configure a production HTTPS reverse proxy and durable rate limiting. Set Supabase production redirects and auth configuration as described in [AUTH_SETUP.md](AUTH_SETUP.md). A hosted extension build also needs its API address and matching host permission updated.
+The repository includes Vercel Function adapters under `api/` and a `vercel.json` configuration. Vercel serves the website files and runs the Python scan endpoints as serverless functions; it does not run the long-lived `server.py` process or use the included Dockerfile for this deployment.
+
+1. Import `Tarundeep1357/trustpull` as a project in Vercel.
+2. Keep the project root at the repository root. The repository's `vercel.json` configures the API functions and routes.
+3. Deploy, then check `https://<your-deployment>/api/health` for an `ok: true` response.
+4. Open the deployment URL and try a public GitHub repository scan and a ZIP review.
+
+The free Hobby plan is limited to personal, non-commercial use; review Vercel's current [Hobby terms and limits](https://vercel.com/docs/plans/hobby) before sharing commercially. Vercel Functions have a request-body size ceiling, so ZIP uploads are limited to 4 MB in this preview to leave room for multipart form data. The current extension still targets localhost and is not configured for this deployment. Set Supabase production redirects and auth configuration as described in [AUTH_SETUP.md](AUTH_SETUP.md) before enabling sign-in.
+
+This is for feedback, not unrestricted production traffic. The app's in-memory rate limit is not durable across serverless instances. Add persistent abuse controls, monitoring, privacy and retention terms, and a security review before relying on it as a public security service.
 
 ## Development checks
 
