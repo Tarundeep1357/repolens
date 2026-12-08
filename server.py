@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""RepoLens MVP: public GitHub repository review, with no code execution."""
+"""TrustPull MVP: public GitHub repository review, with no code execution."""
 from __future__ import annotations
 
 import io
@@ -80,7 +80,7 @@ def get_json(url: str) -> dict:
     request = urllib.request.Request(url, headers={
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "RepoLens-MVP/0.1",
+        "User-Agent": "TrustPull-MVP/0.1",
     })
     try:
         with urllib.request.urlopen(request, timeout=14) as response:
@@ -98,7 +98,7 @@ def get_json(url: str) -> dict:
 
 
 def get_text(url: str, max_bytes: int = MAX_FILE_BYTES) -> tuple[str, bool]:
-    req = urllib.request.Request(url, headers={"User-Agent": "RepoLens-MVP/0.1", "Accept": "application/vnd.github+json"})
+    req = urllib.request.Request(url, headers={"User-Agent": "TrustPull-MVP/0.1", "Accept": "application/vnd.github+json"})
     try:
         with urllib.request.urlopen(req, timeout=10) as response:
             data = response.read(max_bytes + 1)
@@ -111,7 +111,7 @@ def get_text(url: str, max_bytes: int = MAX_FILE_BYTES) -> tuple[str, bool]:
 
 def fetch_scorecard(owner: str, repo: str) -> tuple[dict | None, str]:
     url=f"https://api.scorecard.dev/projects/github.com/{urllib.parse.quote(owner,safe='')}/{urllib.parse.quote(repo,safe='')}"
-    req=urllib.request.Request(url,headers={"Accept":"application/json","User-Agent":"RepoLens-MVP/0.2"})
+    req=urllib.request.Request(url,headers={"Accept":"application/json","User-Agent":"TrustPull-MVP/0.2"})
     try:
         with urllib.request.urlopen(req,timeout=8) as response:
             result=json.loads(response.read(1_000_001))
@@ -292,7 +292,7 @@ def osv_matches(queries: list[dict]) -> tuple[list[dict], str]:
         if cached and now-cached[0] < 3600:
             return cached[1], cached[2]
     payload={"queries":[{"package":q["package"],"version":q["version"]} for q in queries]}
-    req=urllib.request.Request("https://api.osv.dev/v1/querybatch",data=json.dumps(payload).encode(),headers={"Content-Type":"application/json","Accept":"application/json","User-Agent":"RepoLens-MVP/0.2"},method="POST")
+    req=urllib.request.Request("https://api.osv.dev/v1/querybatch",data=json.dumps(payload).encode(),headers={"Content-Type":"application/json","Accept":"application/json","User-Agent":"TrustPull-MVP/0.2"},method="POST")
     try:
         with urllib.request.urlopen(req,timeout=18) as response:
             data=json.loads(response.read(5_000_001))
@@ -312,7 +312,7 @@ def osv_matches(queries: list[dict]) -> tuple[list[dict], str]:
         unique.setdefault(vuln_id,query)
     def detail(pair):
         vuln_id,query=pair
-        req=urllib.request.Request("https://api.osv.dev/v1/vulns/"+urllib.parse.quote(vuln_id,safe=""),headers={"Accept":"application/json","User-Agent":"RepoLens-MVP/0.2"})
+        req=urllib.request.Request("https://api.osv.dev/v1/vulns/"+urllib.parse.quote(vuln_id,safe=""),headers={"Accept":"application/json","User-Agent":"TrustPull-MVP/0.2"})
         try:
             with urllib.request.urlopen(req,timeout=10) as response: record=json.loads(response.read(500_001))
         except (urllib.error.URLError,TimeoutError,json.JSONDecodeError,OSError): record={"id":vuln_id}
@@ -639,7 +639,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/api/health":
-            return self.send_json(200, {"ok": True, "service": "RepoLens MVP", "scan_mode": "public GitHub static analysis and OSV dependency advisories"})
+            return self.send_json(200, {"ok": True, "service": "TrustPull MVP", "scan_mode": "public GitHub static analysis and OSV dependency advisories"})
         return super().do_GET()
 
     def do_POST(self):
@@ -687,5 +687,5 @@ class Handler(SimpleHTTPRequestHandler):
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "4173"))
     host = os.environ.get("HOST", "127.0.0.1")
-    print(f"RepoLens MVP listening on http://{host}:{port}")
+    print(f"TrustPull MVP listening on http://{host}:{port}")
     ThreadingHTTPServer((host, port), Handler).serve_forever()

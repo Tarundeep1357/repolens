@@ -1,4 +1,4 @@
-const API_BASE = "http://127.0.0.1:4173"; // Set this to the deployed RepoLens API before publishing.
+const API_BASE = "http://127.0.0.1:4173"; // Set this to the deployed TrustPull API before publishing.
 const repoInput = document.querySelector("#repo");
 const statusEl = document.querySelector("#status");
 const resultEl = document.querySelector("#result");
@@ -16,5 +16,5 @@ document.querySelector("#scan").addEventListener("click",async()=>{
     const data=await response.json();if(!response.ok)throw new Error(data.error||"Scan failed.");
     statusEl.textContent=`${data.verdict} · ${data.findings.length} signal(s) · ${data.files_inspected} files inspected`;
     resultEl.innerHTML=`<h2>${escapeHtml(data.repository.full_name)}</h2>${data.findings.map(item=>`<article class="${item.severity}"><strong>${escapeHtml(item.title)}</strong><span>${escapeHtml(item.path)} · ${escapeHtml(item.severity.toUpperCase())}</span><p>${escapeHtml(item.detail)}</p></article>`).join("")}<p class="muted">Static analysis only; this is not a malware verdict or a safety guarantee.</p>`;resultEl.hidden=false;
-  }catch(error){statusEl.textContent=error.message||"Could not reach RepoLens. Start its local server or update API_BASE.";statusEl.className="error"}
+  }catch(error){statusEl.textContent=error.message||"Could not reach TrustPull. Start its local server or update API_BASE.";statusEl.className="error"}
 });

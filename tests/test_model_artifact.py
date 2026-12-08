@@ -8,7 +8,7 @@ class TrainedModelArtifactTests(unittest.TestCase):
     def test_deployed_model_artifact_scores_repository_text(self):
         self.assertTrue(MODEL_PATH.is_file(), "Run the documented training pipeline to create the model artifact")
         model = load_model()
-        self.assertEqual(model["format"], "repolens-tfidf-logreg-v1")
+        self.assertEqual(model["format"], "trustpull-tfidf-logreg-v1")
         score, known_features = predict_files([("src/example.py", "def parse(value): return value")], model)
         self.assertGreaterEqual(score, 0.0)
         self.assertLessEqual(score, 1.0)

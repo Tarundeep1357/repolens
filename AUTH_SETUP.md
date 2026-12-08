@@ -1,6 +1,6 @@
 # Enable sign-in providers
 
-RepoLens uses Supabase Auth so passwords and OAuth credentials are handled by an identity provider, not by this app. The repository includes working client flows for Google OAuth, Apple OAuth, email/password, and phone one-time codes. They remain inactive until a Supabase project and provider credentials are configured.
+TrustPull uses Supabase Auth so passwords and OAuth credentials are handled by an identity provider, not by this app. The repository includes working client flows for Google OAuth, Apple OAuth, email/password, and phone one-time codes. They remain inactive until a Supabase project and provider credentials are configured.
 
 1. Create a Supabase project and configure the allowed site URL and redirect URLs for local development and the production domain.
 2. Put the project URL and **anon/publishable** key into `auth-config.js`. Never put a service-role key in browser code or this repository.

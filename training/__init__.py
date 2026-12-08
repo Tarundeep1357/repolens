@@ -1,1 +1,1 @@
-"""RepoLens offline model training tools."""
+"""TrustPull offline model training tools."""

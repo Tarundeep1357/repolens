@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run RepoLens static rules against the checked-in inert benchmark corpus."""
+"""Run TrustPull static rules against the checked-in inert benchmark corpus."""
 from __future__ import annotations
 
 import argparse

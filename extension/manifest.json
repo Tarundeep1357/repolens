@@ -1,11 +1,11 @@
 {
   "manifest_version": 3,
-  "name": "RepoLens — Repository Review",
+  "name": "TrustPull — Repository Safety Check",
   "version": "0.1.0",
-  "description": "Review a public GitHub repository for selected static security and project-fit signals before installing it.",
+  "description": "Check a public GitHub repository for security signals and project fit before you pull or install it.",
   "permissions": ["activeTab", "sidePanel"],
   "host_permissions": ["https://github.com/*", "http://127.0.0.1:4173/*"],
-  "action": { "default_title": "Open RepoLens" },
+  "action": { "default_title": "Open TrustPull" },
   "background": { "service_worker": "background.js" },
   "side_panel": { "default_path": "sidepanel.html" }
 }

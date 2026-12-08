@@ -27,7 +27,7 @@ def context():
 
 
 def get(url: str, ctx, limit: int = 2_000_000) -> bytes:
-    request = urllib.request.Request(url, headers={"User-Agent": "RepoLens-training/1.0", "Accept": "application/vnd.github+json"})
+    request = urllib.request.Request(url, headers={"User-Agent": "TrustPull-training/1.0", "Accept": "application/vnd.github+json"})
     with urllib.request.urlopen(request, context=ctx, timeout=30) as response:
         data = response.read(limit + 1)
     if len(data) > limit:

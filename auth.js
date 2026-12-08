@@ -1,7 +1,7 @@
 let authClient;
 let authMode = "login";
 let phoneChallenge = false;
-const config = window.REPOLENS_AUTH_CONFIG || {};
+const config = window.TRUSTPULL_AUTH_CONFIG || {};
 const statusBox = () => document.querySelector("#auth-status");
 function status(message, bad = false) {
   const el = statusBox();
@@ -90,5 +90,5 @@ document.querySelector("#phone-auth-form")?.addEventListener("submit", (event) =
   });
 });
 
-window.repoLensAuth = { isConfigured: configured, setMode };
+window.trustPullAuth = { isConfigured: configured, setMode };
 if (!configured()) status("Authentication setup required. Add Supabase project details and configure Google, Apple, email, and SMS providers; see AUTH_SETUP.md.");

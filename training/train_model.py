@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Train RepoLens's experimental repo-level text model from a pinned benchmark cache.
+"""Train TrustPull's experimental repo-level text model from a pinned benchmark cache.
 
 Archives are inspected in memory with strict per-package limits. No package is
 installed, imported, extracted to disk, or executed.
@@ -58,7 +58,7 @@ def load_examples(dataset: Path) -> tuple[list[str], list[int], list[dict], dict
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset", type=Path, required=True)
-    parser.add_argument("--model-out", type=Path, default=Path("models/repolens-ml-v1.json"))
+    parser.add_argument("--model-out", type=Path, default=Path("models/trustpull-ml-v1.json"))
     parser.add_argument("--metrics-out", type=Path, default=Path("models/training-metrics.json"))
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
@@ -106,7 +106,7 @@ def main() -> int:
     vocab = {term: int(index) for term, index in vectorizer.vocabulary_.items()}
     weights = classifier.coef_[0].tolist()
     model = {
-        "format": "repolens-tfidf-logreg-v1",
+        "format": "trustpull-tfidf-logreg-v1",
         "version": "omcbench-800-v1",
         "threshold": 0.5,
         "vocabulary": vocab,

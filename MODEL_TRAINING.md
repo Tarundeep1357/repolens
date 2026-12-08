@@ -1,6 +1,6 @@
-# RepoLens model and benchmark
+# TrustPull model and benchmark
 
-RepoLens has two separate analysis signals: deterministic static rules and an experimental repository-level text classifier. The classifier only scores Python and JavaScript-family source files. It never executes code, and its score is not a safety verdict.
+TrustPull has two separate analysis signals: deterministic static rules and an experimental repository-level text classifier. The classifier only scores Python and JavaScript-family source files. It never executes code, and its score is not a safety verdict.
 
 ## Reproduce training
 
@@ -15,15 +15,15 @@ python3 -m pip install -r training/requirements.txt
 Fetch the benchmark to a temporary directory. The downloader saves the manifest, provenance, and hash-verified package archives. It does not extract, install, or execute packages.
 
 ```sh
-python3 -m training.fetch_benchmark --dest /tmp/repolens-omcbench
+python3 -m training.fetch_benchmark --dest /tmp/trustpull-omcbench
 ```
 
 Train the model and produce a held-out metrics report:
 
 ```sh
 python3 -m training.train_model \
-  --dataset /tmp/repolens-omcbench \
-  --model-out models/repolens-ml-v1.json \
+  --dataset /tmp/trustpull-omcbench \
+  --model-out models/trustpull-ml-v1.json \
   --metrics-out models/training-metrics.json
 ```
 
@@ -42,6 +42,6 @@ The model holdout results are saved in `models/training-metrics.json`. Current c
 
 ## Deployment behavior and limits
 
-When `models/repolens-ml-v1.json` is present, scans include its experimental score as a separate report layer and may add a manual-review finding at the model's fixed 0.5 threshold. The report identifies the model as experimental. Without the artifact, deterministic rules continue to run and the model layer reports unavailable. Runtime inference uses the Python standard library; scikit-learn is only needed to retrain.
+When `models/trustpull-ml-v1.json` is present, scans include its experimental score as a separate report layer and may add a manual-review finding at the model's fixed 0.5 threshold. The report identifies the model as experimental. Without the artifact, deterministic rules continue to run and the model layer reports unavailable. Runtime inference uses the Python standard library; scikit-learn is only needed to retrain.
 
-The text model has no meaningful support outside Python and JavaScript-family code. It does not detect every malicious technique, inspect binaries, resolve runtime behavior, or validate whether a finding is exploitable. RepoLens still bounds GitHub inspection to 2,000 eligible files and 32 MB of text per scan and ZIP inspection to 2,000 entries and 32 MB expanded; a report must be treated as partial if it says a scan limit was reached. The benchmark packages have their own licenses; review those terms before commercial use of data or derived artifacts.
+The text model has no meaningful support outside Python and JavaScript-family code. It does not detect every malicious technique, inspect binaries, resolve runtime behavior, or validate whether a finding is exploitable. TrustPull still bounds GitHub inspection to 2,000 eligible files and 32 MB of text per scan and ZIP inspection to 2,000 entries and 32 MB expanded; a report must be treated as partial if it says a scan limit was reached. The benchmark packages have their own licenses; review those terms before commercial use of data or derived artifacts.
