@@ -2,6 +2,22 @@
 
 RepoLens is an early-stage repository review product. It analyzes selected files and metadata from public GitHub repositories before a developer installs or runs them. It also accepts small ZIP archives, compares a repository to an optional project goal and language, saves reports in the current browser, and includes a Chrome/Edge side-panel prototype.
 
+## Preview screenshots
+
+These screenshots show the current local UI preview. Plan prices are placeholders, and the browser extension view is a design preview rather than a published extension.
+
+### Home and repository scan entry
+
+![RepoLens home page and repository scan form](screenshots/repolens-home.png)
+
+### Browser extension preview
+
+![RepoLens browser extension preview](screenshots/repolens-extension.png)
+
+### Plans preview
+
+![RepoLens plans preview](screenshots/repolens-plans.png)
+
 ## Run the website and API locally
 
 Requires Python 3.9 or later. No Python packages are required.
