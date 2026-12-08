@@ -1,63 +1,139 @@
 # TrustPull
 
-TrustPull is an early-stage repository review product. It analyzes selected files and metadata from public GitHub repositories before a developer installs or runs them. It also accepts small ZIP archives, compares a repository to an optional project goal and language, saves reports in the current browser, and includes a Chrome/Edge side-panel prototype.
+**Review a GitHub repository before you add it to your project.** TrustPull is an early-stage repository review website with a companion Chrome and Edge side-panel prototype. It gathers explainable security and maintenance signals, checks supported locked dependencies against OSV advisories, and lets you compare a repository with the stack and project goal you enter.
 
-## Preview screenshots
+> TrustPull is a review aid, not a malware verdict or a guarantee that code is safe. Read the limitations below before relying on a report.
 
-These screenshots show the current local UI preview. Plan prices are placeholders, and the browser extension view is a design preview rather than a published extension.
+## Preview
 
-### Home and repository scan entry
+These images show the current website UI. The pricing figures are placeholders. The extension screenshot is a design preview; the extension itself is an unpacked development prototype, not a published store release.
 
-![TrustPull home page and repository scan form](screenshots/trustpull-home.png)
+### Website
 
-### Browser extension preview
+![TrustPull website home and repository scan form](screenshots/trustpull-home.png)
 
-![TrustPull browser extension preview](screenshots/trustpull-extension.png)
+### Browser side panel
 
-### Plans preview
+![TrustPull browser extension side-panel preview](screenshots/trustpull-extension.png)
 
-![TrustPull plans preview](screenshots/trustpull-plans.png)
+### Plans page
 
-## Run the website and API locally
+![TrustPull plans page preview](screenshots/trustpull-plans.png)
 
-Requires Python 3.9 or later. No Python packages are required.
+## What it checks
+
+For public GitHub repositories, TrustPull inspects repository metadata and selected source and configuration files. Reports can include:
+
+- Install and build script signals, risky GitHub Actions settings, suspicious code patterns, and credential-shaped strings with evidence redacted.
+- Supported exact-version dependency advisories from OSV for npm, PyPI, crates.io, and Packagist lockfiles, plus exact-pinned `requirements.txt` entries.
+- An available OpenSSF Scorecard result, which may be missing or stale.
+- Repository maintenance clues such as archived status and last push time.
+- Project context clues such as requested stack evidence and exact goal-word overlap. These are separate clues, not a safety or compatibility score.
+
+The website can also inspect a small ZIP upload in memory. It does not execute repository files or archive contents. Reports are saved in the current browser's local storage and do not sync between devices.
+
+## Run the website locally
+
+The website and API use Python's standard library; there are no packages to install. Python 3.9 or later is recommended.
+
+### macOS
+
+1. Install Python 3 if needed from [python.org](https://www.python.org/downloads/macos/) or with Homebrew.
+2. Open Terminal and change into the folder containing `server.py`:
+
+   ```sh
+   cd /path/to/trustpull
+   python3 --version
+   python3 server.py
+   ```
+
+3. Open <http://127.0.0.1:4173> in Safari, Chrome, Firefox, or Edge.
+
+### Windows 10 or 11
+
+1. Install Python 3 if needed from [python.org](https://www.python.org/downloads/windows/). In the installer, enable **Add Python to PATH**.
+2. Open PowerShell and change into the folder containing `server.py`:
+
+   ```powershell
+   cd C:\path\to\trustpull
+   py --version
+   py server.py
+   ```
+
+3. Open <http://127.0.0.1:4173> in Edge, Chrome, Firefox, or another current browser.
+
+Keep the terminal window open while using the site. Press `Ctrl+C` in that window to stop the local server. The website needs internet access to query public GitHub, OSV, and available Scorecard data. If port 4173 is already in use, set another port before starting:
+
+- macOS: `PORT=4174 python3 server.py`
+- Windows PowerShell: `$env:PORT=4174; py server.py`
+
+Then visit <http://127.0.0.1:4174>. The health endpoint is `/api/health`; scans are submitted to `POST /api/scan`.
+
+## Install the browser extension prototype
+
+The extension is a Manifest V3 side panel for **Chrome and Microsoft Edge** on macOS and Windows. It is not currently packaged for Safari or Firefox. Keep the TrustPull server running before choosing **Analyze** in the extension.
+
+### Chrome on macOS or Windows
+
+1. Start the local website and API using the instructions above.
+2. In Chrome, open <chrome://extensions>.
+3. Turn on **Developer mode**.
+4. Choose **Load unpacked** and select this repository's `extension` folder.
+5. Open a public GitHub repository and choose the TrustPull extension icon to open its side panel.
+
+### Microsoft Edge on macOS or Windows
+
+1. Start the local website and API using the instructions above.
+2. In Edge, open <edge://extensions>.
+3. Turn on **Developer mode**.
+4. Choose **Load unpacked** and select this repository's `extension` folder.
+5. Open a public GitHub repository and choose the TrustPull extension icon to open its side panel.
+
+If the extension icon is hidden, use the browser's Extensions menu to pin it. The current extension calls `http://127.0.0.1:4173`; it is intended for local development. Before a public release, deploy the API over HTTPS, set `API_BASE` in `extension/sidepanel.js` to that API address, and update the extension's host permissions in `extension/manifest.json` to match.
+
+See [extension/README.md](extension/README.md) for extension-specific details and troubleshooting.
+
+## Compatibility at a glance
+
+| Component | macOS | Windows | Notes |
+| --- | --- | --- | --- |
+| Website | Safari, Chrome, Edge, Firefox | Edge, Chrome, Firefox | Use a current browser; run the Python server locally or deploy it. |
+| Browser extension | Chrome, Edge | Chrome, Edge | Unpacked development prototype; not a store release. |
+| Safari extension | Not available | Not applicable | Requires a separate Safari Web Extension package and review. |
+| Firefox extension | Not available | Not available | Requires separate packaging and browser-specific testing. |
+
+## Authentication and configuration
+
+Google, Apple, email/password, and phone-code sign-in flows are wired to Supabase, but they are inactive until a Supabase project and providers are configured. See [AUTH_SETUP.md](AUTH_SETUP.md). Sign-in does not currently gate scans or protect reports. Billing and trial enrollment are not connected; pricing shown in the UI is illustrative only.
+
+## Important security and product limits
+
+TrustPull is a functional MVP, not a production security service. Static pattern checks can miss harmful behavior and can flag benign code. Dependency advisories indicate known published issues, not whether a vulnerable component is exploitable in a specific project. Scorecard data may be absent, stale, or incomplete. A scan does not execute code, inspect binaries, sandbox a build, verify provenance, examine full Git history, resolve every dependency ecosystem, or retrieve private GitHub CodeQL and secret-scanning alerts. A missing finding does not mean a repository is clean. Only public GitHub repositories are supported, and API limits apply.
+
+The scanner bounds source inspection to 2,000 eligible files and 32 MB of text per scan. ZIP reviews are limited to 8 MB compressed, 32 MB expanded, 2,000 entries, and selected text files. Reports indicate when a limit is reached. ZIP contents are processed in memory and are not executed or saved by the server. The experimental TF-IDF/logistic-regression model is a separate, limited signal for supported Python and JavaScript-family files; it is not a malware verdict. See [AI_MODEL_PLAN.md](AI_MODEL_PLAN.md) and [MODEL_TRAINING.md](MODEL_TRAINING.md).
+
+Before unrestricted public use, the service needs production-grade rate limiting, monitoring, deployment hardening, a privacy and retention policy, security review, and incident response. Do not use a TrustPull result as the sole basis for running untrusted code.
+
+## Deploying a preview
+
+The included Dockerfile runs the Python standard-library server and reads the platform's `PORT` environment variable. Configure a production HTTPS reverse proxy and durable rate limiting. Set Supabase production redirects and auth configuration as described in [AUTH_SETUP.md](AUTH_SETUP.md). A hosted extension build also needs its API address and matching host permission updated.
+
+## Development checks
+
+The repository includes an offline scanner benchmark and unit tests. To run them locally:
 
 ```sh
-python3 server.py
+python3 benchmarks/run_scanner_benchmark.py --strict
+python3 -m unittest discover -s tests -v
 ```
 
-Open <http://127.0.0.1:4173>. The UI and API are served by one process. The API accepts `POST /api/scan` with JSON `{ "url": "https://github.com/owner/repo", "goal": "...", "stack": "Python" }`. `GET /api/health` reports local service status.
+On Windows, use `py` in place of `python3` if that is how Python is installed:
 
-## What is implemented
-
-- Public GitHub metadata and bounded source/configuration inspection (up to 2,000 eligible files and 32 MB of text per scan; generated/vendor folders are skipped). Candidate source files are fetched concurrently, and reports identify the analyzed commit, inspected-file count, candidate count, bytes reviewed, and whether a scan limit was reached. Checks cover install scripts, GitHub Actions risks, dangerous code sinks, PowerShell dynamic execution, encoded-data decoding, download-to-shell patterns, mining indicators, credential-shaped strings (evidence is redacted), license presence, archived status, and last push activity. These patterns are investigation leads, not proof of malicious intent.
-- Exact-version dependency advisory lookups through OSV for supported npm, PyPI, crates.io, and Packagist lockfiles plus exact-pinned `requirements.txt`. Up to 120 locked package versions and 20 advisory details are considered per report. A failed advisory lookup is shown as unavailable, never as a clean result.
-- Optional published OpenSSF Scorecard supply-chain result for GitHub repos. This is a precomputed result, may not exist for every repository, can be stale, and omits some checks depending on result source.
-- ZIP review in memory, limited to 8 MB compressed, 32 MB expanded, 2,000 archive entries and selected text files, 512 KB per ordinary text file, and 2 MB per supported lockfile. The server does not execute or persist archive contents.
-- Evidence-based reports with separate project-context clues: exact goal-word overlap, inspected stack evidence, and push-recency signals. TrustPull does not combine these into a misleading fit score or claim that a repository is necessary. Up to 30 reports are saved in the current browser's local storage.
-- Browser extension prototype in `/extension` for Chrome and Edge.
-- Google, Apple, email/password, and phone-code auth flows wired to Supabase. Configure before use as described in [AUTH_SETUP.md](AUTH_SETUP.md).
-
-## Important limits before public launch
-
-This is a functional MVP, not a production security verdict. Static checks can miss malicious behavior and produce false positives. OSV matches are advisory signals and do not establish exploitability. Scorecard results are third-party heuristics and may be missing, stale, or incomplete. The app does not execute code, scan binaries, sandbox builds, verify provenance, inspect full git history, resolve every dependency ecosystem, or fetch GitHub CodeQL/secret-scanning alerts. GitHub alert visibility depends on features, permissions, and repository settings; a missing alert is not a clean bill of health. Private repositories are not analyzed. Public GitHub API limits apply. The simple in-memory per-IP limit is not a production abuse-control system. Add durable rate limiting, observability, a supported deployment architecture, privacy/retention policy, external security review, and incident response before opening it to unrestricted traffic.
-
-An experimental TF-IDF/logistic-regression repository classifier is trained on a labeled Python/JavaScript package benchmark and appears as a separate, explicitly limited scan signal. Its held-out metrics and reproducible training steps are documented in [MODEL_TRAINING.md](MODEL_TRAINING.md). It does not make malware verdicts, and no model claim extends beyond its evaluated corpus.
-
-Reports stay in the browser's local storage and are not synced across devices. Authentication does not currently protect scans or reports. Billing and trial enrollment are not connected. The current prices are placeholders and must not be advertised as active plans.
-
-## Deploy a preview
-
-The included Dockerfile runs the Python standard-library server. For a container platform that provides `$PORT`, deploy from this folder; the container binds to `0.0.0.0`. Configure HTTPS and a persistent/production-grade proxy and rate limiter before public launch. Set Supabase's production redirect allow-list, update `auth-config.js`, and change `API_BASE` plus extension host permissions in `/extension` before publishing the extension.
-
-## Scanner harness
-
-Run the offline static-rule benchmark and unit checks with `python3 benchmarks/run_scanner_benchmark.py --strict` and `python3 -m unittest discover -s tests -v`. The benchmark uses inert fixtures and does not download or execute packages.
-
-## Browser extension
-
-Load the `extension` folder as an unpacked extension at `chrome://extensions` (Developer mode). Run the TrustPull server before using Analyze. It requests only `activeTab` and `sidePanel`; private GitHub access and page content scraping are not used. Edge supports the Chromium package. Firefox and Safari require separate packaging and testing.
+```powershell
+py benchmarks/run_scanner_benchmark.py --strict
+py -m unittest discover -s tests -v
+```
 
 ## Brand
 
-TrustPull is a working name. Check trademarks, domain availability, and extension-store naming before investing in a global launch.
+TrustPull is a working name. Check trademark, domain, and browser-store availability before investing in a global launch.
