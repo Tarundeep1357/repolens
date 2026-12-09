@@ -2,6 +2,8 @@
 
 **Review a GitHub repository before you add it to your project.** TrustPull is an early-stage repository review website with a companion Chrome and Edge side-panel prototype. It gathers explainable security and maintenance signals, checks supported locked dependencies against OSV advisories, and lets you compare a repository with the stack and project goal you enter.
 
+Trying the preview? [Send product feedback](https://github.com/Tarundeep1357/trustpull/issues/new?template=feedback.yml). Please do not include private code, credentials, or sensitive personal data.
+
 > TrustPull is a review aid, not a malware verdict or a guarantee that code is safe. Read the limitations below before relying on a report.
 
 ## Preview
@@ -30,7 +32,7 @@ For public GitHub repositories, TrustPull inspects repository metadata and selec
 - Repository maintenance clues such as archived status and last push time.
 - Project context clues such as requested stack evidence and exact goal-word overlap. These are separate clues, not a safety or compatibility score.
 
-The website can also inspect a small ZIP upload in memory. It does not execute repository files or archive contents. Reports are saved in the current browser's local storage and do not sync between devices.
+The website can also inspect a small ZIP upload in memory. It does not execute repository files or archive contents. Reports are saved in the current browser's local storage and do not sync between devices. A completed report can be exported as JSON or printed/saved to PDF from the browser.
 
 ## Run the website locally
 
@@ -104,7 +106,7 @@ See [extension/README.md](extension/README.md) for extension-specific details an
 
 ## Authentication and configuration
 
-Google, Apple, email/password, and phone-code sign-in flows are wired to Supabase, but they are inactive until a Supabase project and providers are configured. See [AUTH_SETUP.md](AUTH_SETUP.md). Sign-in does not currently gate scans or protect reports. Billing and trial enrollment are not connected; pricing shown in the UI is illustrative only.
+Google, Apple, email/password, and phone-code sign-in flows are wired to Supabase, but they are inactive until a Supabase project and providers are configured. Set `SUPABASE_URL` and `SUPABASE_ANON_KEY` as environment variables and follow [AUTH_SETUP.md](AUTH_SETUP.md). Sign-in does not currently gate scans or protect reports. Billing and trial enrollment are not connected; pricing shown in the UI is illustrative only.
 
 ## Important security and product limits
 

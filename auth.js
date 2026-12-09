@@ -1,13 +1,22 @@
 let authClient;
 let authMode = "login";
 let phoneChallenge = false;
-const config = window.TRUSTPULL_AUTH_CONFIG || {};
+let config = window.TRUSTPULL_AUTH_CONFIG || {};
 const statusBox = () => document.querySelector("#auth-status");
 function status(message, bad = false) {
   const el = statusBox();
   if (el) { el.textContent = message; el.classList.toggle("error", bad); }
 }
 function configured() { return Boolean(config.supabaseUrl && config.supabaseAnonKey); }
+async function loadRuntimeConfig() {
+  if (configured()) return;
+  try {
+    const response = await fetch("/api/config", { cache: "no-store" });
+    if (!response.ok) return;
+    config = { ...config, ...await response.json() };
+    window.TRUSTPULL_AUTH_CONFIG = config;
+  } catch { /* The sign-in UI will explain if configuration is unavailable. */ }
+}
 function setMode(mode) {
   authMode = mode === "signup" ? "signup" : "login";
   document.querySelectorAll("[data-auth-mode]").forEach((button) => button.classList.toggle("active", button.dataset.authMode === authMode));
@@ -17,13 +26,22 @@ function setMode(mode) {
   if (password) password.autocomplete = authMode === "signup" ? "new-password" : "current-password";
 }
 async function client() {
+  await loadRuntimeConfig();
   if (!configured()) throw new Error("Authentication is not configured yet. Follow AUTH_SETUP.md to connect Supabase and enable the providers.");
   if (!authClient) {
     const { createClient } = await import("https://esm.sh/@supabase/supabase-js@2");
     authClient = createClient(config.supabaseUrl, config.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
     authClient.auth.onAuthStateChange((_event, session) => {
-      const button = document.querySelector('[data-action="trial"]');
-      if (button) button.innerHTML = session?.user ? "Account <span aria-hidden=\"true\">✓</span>" : "Sign in <span aria-hidden=\"true\">↗</span>";
+      const button = document.querySelector('[data-action="sign-in"], [data-action="sign-out"]');
+      if (button) {
+        button.dataset.action = session?.user ? "sign-out" : "sign-in";
+        button.innerHTML = session?.user ? "Sign out <span aria-hidden=\"true\">✓</span>" : "Sign in <span aria-hidden=\"true\">↗</span>";
+      }
+      if (session?.user) {
+        const modal = document.querySelector("#modal");
+        modal?.classList.remove("open");
+        modal?.setAttribute("aria-hidden", "true");
+      }
     });
   }
   return authClient;
@@ -91,4 +109,12 @@ document.querySelector("#phone-auth-form")?.addEventListener("submit", (event) =
 });
 
 window.trustPullAuth = { isConfigured: configured, setMode };
-if (!configured()) status("Authentication setup required. Add Supabase project details and configure Google, Apple, email, and SMS providers; see AUTH_SETUP.md.");
+window.trustPullAuth.signOut = async () => safe(async (sb) => {
+  const { error } = await sb.auth.signOut();
+  if (error) throw error;
+  status("You have signed out.");
+});
+loadRuntimeConfig().then(() => {
+  if (!configured()) status("Authentication setup required. Add Supabase project details and configure Google, Apple, email, and SMS providers; see AUTH_SETUP.md.");
+  else status("Authentication is ready. Choose a sign-in method.");
+});

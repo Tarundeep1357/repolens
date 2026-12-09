@@ -1,0 +1,32 @@
+name: Product feedback
+description: Share feedback on the TrustPull website or repository report.
+title: "[Feedback]: "
+labels: [feedback]
+body:
+  - type: dropdown
+    id: experience
+    attributes:
+      label: What did you try?
+      options:
+        - Scanning a public GitHub repository
+        - Uploading a ZIP archive
+        - Reviewing or exporting findings
+        - Sign-in or account setup
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: feedback
+    attributes:
+      label: What happened, and what would you improve?
+      description: Please do not include secrets, private code, or personal data.
+      placeholder: Describe what you expected and what happened.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Browser and operating system (optional)
+      placeholder: For example, Edge on Windows 11
+    validations:
+      required: false
