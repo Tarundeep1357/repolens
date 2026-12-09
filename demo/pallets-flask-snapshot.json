@@ -1,0 +1,338 @@
+{
+  "repository": {
+    "full_name": "pallets/flask",
+    "description": "The Python micro framework for building web applications.",
+    "url": "https://github.com/pallets/flask",
+    "default_branch": "main",
+    "language": "Python",
+    "stars": 74792,
+    "forks": 17339,
+    "license": "BSD-3-Clause",
+    "archived": false,
+    "pushed_at": "2026-10-30T15:05:22Z",
+    "updated_at": "2026-12-09T08:43:08Z",
+    "open_issues": 4
+  },
+  "scanned_at": "2026-12-09T08:47:18.752554+00:00",
+  "checks": [
+    "tracked source and configuration files",
+    "install scripts",
+    "GitHub Actions permissions",
+    "credential-shaped strings",
+    "license and maintenance signals",
+    "exact-version dependencies checked against OSV",
+    "PowerShell, encoded-execution, and mining indicators"
+  ],
+  "layers": {
+    "github_security_alerts": "not_queried",
+    "repository_metadata": "complete",
+    "static_patterns": "complete",
+    "osv_advisories": "limited",
+    "exact_dependency_versions_checked": 100,
+    "matched_advisories": 20,
+    "scorecard": {
+      "status": "published",
+      "score": 7.1,
+      "date": "2026-11-30",
+      "source": null,
+      "checks": [
+        {
+          "name": "Dangerous-Workflow",
+          "score": 10,
+          "reason": "no dangerous workflow patterns detected"
+        },
+        {
+          "name": "Binary-Artifacts",
+          "score": 10,
+          "reason": "no binaries found in the repo"
+        },
+        {
+          "name": "Token-Permissions",
+          "score": 10,
+          "reason": "GitHub workflow tokens follow principle of least privilege"
+        },
+        {
+          "name": "Pinned-Dependencies",
+          "score": 8,
+          "reason": "dependency not pinned by hash detected -- score normalized to 8"
+        },
+        {
+          "name": "Packaging",
+          "score": 10,
+          "reason": "packaging workflow detected"
+        },
+        {
+          "name": "Signed-Releases",
+          "score": 6,
+          "reason": "3 out of the last 5 releases have a total of 3 signed artifacts."
+        },
+        {
+          "name": "Security-Policy",
+          "score": 9,
+          "reason": "security policy file detected"
+        },
+        {
+          "name": "Branch-Protection",
+          "score": 3,
+          "reason": "branch protection is not maximal on development and all release branches"
+        },
+        {
+          "name": "SAST",
+          "score": 0,
+          "reason": "SAST tool is not run on all commits -- score normalized to 0"
+        }
+      ]
+    },
+    "source_files_inspected": 97,
+    "candidate_files": 109,
+    "files_cap": 2000,
+    "file_read_failures": 0,
+    "bytes_inspected": 895914,
+    "commit_sha": "49943b5a94413a530761350f04e896f76e8d620e",
+    "coverage_limited": false,
+    "ml_model": {
+      "status": "experimental_scored",
+      "score": 0.09141698525600901,
+      "threshold": 0.5,
+      "known_features": 6864,
+      "files_scored": 80
+    },
+    "sandbox": "not_run"
+  },
+  "files_inspected": 106,
+  "tree_truncated": false,
+  "findings": [
+    {
+      "severity": "review",
+      "title": "Review workflow shell interpolation",
+      "detail": "Untrusted event text interpolated into a shell command can create command-injection risk. Confirm inputs are passed safely.",
+      "path": ".github/workflows/pre-commit.yaml",
+      "evidence": "Inspect expressions in run steps."
+    },
+    {
+      "severity": "review",
+      "title": "Review workflow shell interpolation",
+      "detail": "Untrusted event text interpolated into a shell command can create command-injection risk. Confirm inputs are passed safely.",
+      "path": ".github/workflows/tests.yaml",
+      "evidence": "Inspect expressions in run steps."
+    },
+    {
+      "severity": "review",
+      "title": "Dynamic eval call",
+      "detail": "Review whether untrusted input can reach this dynamic code execution sink.",
+      "path": "src/flask/cli.py",
+      "evidence": "line 1022: eval(compile(f.read(), startup, \"exec\"), ctx)"
+    },
+    {
+      "severity": "review",
+      "title": "Dynamic exec call",
+      "detail": "Review whether untrusted input can reach this dynamic code execution sink.",
+      "path": "src/flask/config.py",
+      "evidence": "line 209: exec(compile(config_file.read(), filename, \"exec\"), d.__dict__)"
+    },
+    {
+      "severity": "info",
+      "title": "No license file found in the inspected files",
+      "detail": "Check the repository's licensing terms before using it in a commercial product.",
+      "path": "repository root",
+      "evidence": ""
+    },
+    {
+      "severity": "high",
+      "title": "Known dependency advisory: GHSA-6q48-6c7w-9gw2",
+      "detail": "certifi 2026.7.22 matches GHSA-6q48-6c7w-9gw2 in OSV's advisory database. Confirm that the vulnerable range applies to your use and update to a fixed version. Advisory summary: certifi bundles emSign root CAs with compromised intermediate CA keys",
+      "path": "uv.lock",
+      "evidence": "certifi@2026.7.22 · https://osv.dev/vulnerability/GHSA-6q48-6c7w-9gw2"
+    },
+    {
+      "severity": "review",
+      "title": "Known dependency advisory: PYSEC-2026-4320",
+      "detail": "certifi 2026.7.22 matches PYSEC-2026-4320 in OSV's advisory database. Confirm that the vulnerable range applies to your use and update to a fixed version. Advisory summary: certifi bundles emSign root CAs with compromised intermediate CA keys",
+      "path": "uv.lock",
+      "evidence": "certifi@2026.7.22 · https://osv.dev/vulnerability/PYSEC-2026-4320"
+    },
+    {
+      "severity": "high",
+      "title": "Known dependency advisory: GHSA-g6cj-pr64-35w5",
+      "detail": "cryptography 49.0.0 matches GHSA-g6cj-pr64-35w5 in OSV's advisory database. Confirm that the vulnerable range applies to your use and update to a fixed version. Advisory summary: cryptography: PKCS#7 EnvelopedData decryption exposes a Bleichenbacher oracle through distinguishable errors and timing",
+      "path": "uv.lock",
+      "evidence": "cryptography@49.0.0 · https://osv.dev/vulnerability/GHSA-g6cj-pr64-35w5"
+    },
+    {
+      "severity": "review",
+      "title": "Known dependency advisory: PYSEC-2026-3552",
+      "detail": "cryptography 49.0.0 matches PYSEC-2026-3552 in OSV's advisory database. Confirm that the vulnerable range applies to your use and update to a fixed version. Advisory summary: cryptography: PKCS#7 EnvelopedData decryption exposes a Bleichenbacher oracle through distinguishable errors and timing",
+      "path": "uv.lock",
+      "evidence": "cryptography@49.0.0 · https://osv.dev/vulnerability/PYSEC-2026-3552"
+    },
+    {
+      "severity": "review",
+      "title": "Known dependency advisory: GHSA-22wc-j8c9-7gxg",
+      "detail": "filelock 3.32.2 matches GHSA-22wc-j8c9-7gxg in OSV's advisory database. Confirm that the vulnerable range applies to your use and update to a fixed version. Advisory summary: filelock: ReadWriteLock can overwrite victim-owned files through a directory swap",
+      "path": "uv.lock",
+      "evidence": "filelock@3.32.2 · https://osv.dev/vulnerability/GHSA-22wc-j8c9-7gxg"
+    },
+    {
+      "severity": "review",
+      "title": "Known dependency advisory: GHSA-386w-3w6q-9c53",
+      "detail": "filelock 3.32.2 matches GHSA-386w-3w6q-9c53 in OSV's advisory database. Confirm that the vulnerable range applies to your use and update to a fixed version. Advisory summary: FileLock on Unix lets two processes hold one lock after another user removes the lock file",
+      "path": "uv.lock",
+      "evidence": "filelock@3.32.2 · https://osv.dev/vulnerability/GHSA-386w-3w6q-9c53"
+    },
+    {
+      "severity": "review",
+      "title": "Known dependency advisory: GHSA-567q-5qvw-pf92",
+      "detail": "filelock 3.32.2 matches GHSA-567q-5qvw-pf92 in OSV's advisory database. Confirm that the vulnerable range applies to your use and update to a fixed version. Advisory summary: filelock: On Windows an oplock on a soft lock's marker holds SoftFileLock.acquire() past its timeout and blocks the stale break",
+      "path": "uv.lock",
+      "evidence": "filelock@3.32.2 · https://osv.dev/vulnerability/GHSA-567q-5qvw-pf92"
+    },
+    {
+      "severity": "review",
+      "title": "Known dependency advisory: GHSA-57mc-wxv7-332q",
+      "detail": "filelock 3.32.2 matches GHSA-57mc-wxv7-332q in OSV's advisory database. Confirm that the vulnerable range applies to your use and update to a fixed version. Advisory summary: filelock: Read-handle oplock stalls unrelated async tasks on Windows",
+      "path": "uv.lock",
+      "evidence": "filelock@3.32.2 · https://osv.dev/vulnerability/GHSA-57mc-wxv7-332q"
+    },
+    {
+      "severity": "review",
+      "title": "Known dependency advisory: GHSA-5qxg-3g64-7g62",
+      "detail": "filelock 3.32.2 matches GHSA-5qxg-3g64-7g62 in OSV's advisory database. Confirm that the vulnerable range applies to your use and update to a fixed version. Advisory summary: filelock: Shared-directory entries delay read-write locks beyond timeout",
+      "path": "uv.lock",
+      "evidence": "filelock@3.32.2 · https://osv.dev/vulnerability/GHSA-5qxg-3g64-7g62"
+    },
+    {
+      "severity": "review",
+      "title": "Known dependency advisory: GHSA-6627-m3xw-93mp",
+      "detail": "filelock 3.32.2 matches GHSA-6627-m3xw-93mp in OSV's advisory database. Confirm that the vulnerable range applies to your use and update to a fixed version. Advisory summary: filelock: StrictSoftFileLock creates its claim directories without the lock mode, so another local user with a write bit on them can end a live hold",
+      "path": "uv.lock",
+      "evidence": "filelock@3.32.2 · https://osv.dev/vulnerability/GHSA-6627-m3xw-93mp"
+    },
+    {
+      "severity": "review",
+      "title": "Known dependency advisory: GHSA-69hj-f68j-2879",
+      "detail": "filelock 3.32.2 matches GHSA-69hj-f68j-2879 in OSV's advisory database. Confirm that the vulnerable range applies to your use and update to a fixed version. Advisory summary: filelock: UnixFileLock truncates and chmods any regular file another user renames or hard-links onto the lock path",
+      "path": "uv.lock",
+      "evidence": "filelock@3.32.2 · https://osv.dev/vulnerability/GHSA-69hj-f68j-2879"
+    },
+    {
+      "severity": "review",
+      "title": "Known dependency advisory: GHSA-6hxh-7x44-pwfg",
+      "detail": "filelock 3.32.2 matches GHSA-6hxh-7x44-pwfg in OSV's advisory database. Confirm that the vulnerable range applies to your use and update to a fixed version. Advisory summary: filelock: Windows read-handle oplock holds stale soft-lock recovery past timeout",
+      "path": "uv.lock",
+      "evidence": "filelock@3.32.2 · https://osv.dev/vulnerability/GHSA-6hxh-7x44-pwfg"
+    },
+    {
+      "severity": "review",
+      "title": "Known dependency advisory: GHSA-6w8w-m5rc-xhvp",
+      "detail": "filelock 3.32.2 matches GHSA-6w8w-m5rc-xhvp in OSV's advisory database. Confirm that the vulnerable range applies to your use and update to a fixed version. Advisory summary: filelock: Mixed strict and soft locks can overlap after foreign sentinel removal",
+      "path": "uv.lock",
+      "evidence": "filelock@3.32.2 · https://osv.dev/vulnerability/GHSA-6w8w-m5rc-xhvp"
+    },
+    {
+      "severity": "review",
+      "title": "Known dependency advisory: GHSA-7mx6-8qvh-pvc4",
+      "detail": "filelock 3.32.2 matches GHSA-7mx6-8qvh-pvc4 in OSV's advisory database. Confirm that the vulnerable range applies to your use and update to a fixed version. Advisory summary: filelock: Linux overflow UID can admit attacker-owned lock trees",
+      "path": "uv.lock",
+      "evidence": "filelock@3.32.2 · https://osv.dev/vulnerability/GHSA-7mx6-8qvh-pvc4"
+    },
+    {
+      "severity": "review",
+      "title": "Known dependency advisory: GHSA-8f2v-28m2-26xx",
+      "detail": "filelock 3.32.2 matches GHSA-8f2v-28m2-26xx in OSV's advisory database. Confirm that the vulnerable range applies to your use and update to a fixed version. Advisory summary: filelock: Temporary-directory exhaustion can expose files through strict lock publication",
+      "path": "uv.lock",
+      "evidence": "filelock@3.32.2 · https://osv.dev/vulnerability/GHSA-8f2v-28m2-26xx"
+    },
+    {
+      "severity": "review",
+      "title": "Known dependency advisory: GHSA-8gxc-gmm5-cjc4",
+      "detail": "filelock 3.32.2 matches GHSA-8gxc-gmm5-cjc4 in OSV's advisory database. Confirm that the vulnerable range applies to your use and update to a fixed version. Advisory summary: filelock: Failed async release can unlock under a later holder",
+      "path": "uv.lock",
+      "evidence": "filelock@3.32.2 · https://osv.dev/vulnerability/GHSA-8gxc-gmm5-cjc4"
+    },
+    {
+      "severity": "review",
+      "title": "Known dependency advisory: GHSA-8mx5-7m5m-r77g",
+      "detail": "filelock 3.32.2 matches GHSA-8mx5-7m5m-r77g in OSV's advisory database. Confirm that the vulnerable range applies to your use and update to a fixed version. Advisory summary: filelock: WindowsFileLock ignores mode: a 0o600 lock file and the ReadWriteLock database inherit the directory ACL",
+      "path": "uv.lock",
+      "evidence": "filelock@3.32.2 · https://osv.dev/vulnerability/GHSA-8mx5-7m5m-r77g"
+    },
+    {
+      "severity": "review",
+      "title": "Known dependency advisory: GHSA-9c4x-gm8v-wgc4",
+      "detail": "filelock 3.32.2 matches GHSA-9c4x-gm8v-wgc4 in OSV's advisory database. Confirm that the vulnerable range applies to your use and update to a fixed version. Advisory summary: filelock: StrictSoftFileLock and SoftReadWriteLock adopt a protocol directory another user created first, losing mutual exclusion",
+      "path": "uv.lock",
+      "evidence": "filelock@3.32.2 · https://osv.dev/vulnerability/GHSA-9c4x-gm8v-wgc4"
+    },
+    {
+      "severity": "review",
+      "title": "Known dependency advisory: GHSA-9vhv-jxww-xfm5",
+      "detail": "filelock 3.32.2 matches GHSA-9vhv-jxww-xfm5 in OSV's advisory database. Confirm that the vulnerable range applies to your use and update to a fixed version. Advisory summary: filelock: ReadWriteLock on Windows acts on SQLite side files another local user places beside its database",
+      "path": "uv.lock",
+      "evidence": "filelock@3.32.2 · https://osv.dev/vulnerability/GHSA-9vhv-jxww-xfm5"
+    },
+    {
+      "severity": "review",
+      "title": "Known dependency advisory: GHSA-c7vg-7rqj-fjhq",
+      "detail": "filelock 3.32.2 matches GHSA-c7vg-7rqj-fjhq in OSV's advisory database. Confirm that the vulnerable range applies to your use and update to a fixed version. Advisory summary: filelock: Untrusted lock waits can stall release of private async locks",
+      "path": "uv.lock",
+      "evidence": "filelock@3.32.2 · https://osv.dev/vulnerability/GHSA-c7vg-7rqj-fjhq"
+    },
+    {
+      "severity": "review",
+      "title": "OpenSSF Scorecard: Branch-Protection scored 3/10",
+      "detail": "branch protection is not maximal on development and all release branches",
+      "path": "OpenSSF Scorecard published result",
+      "evidence": "Result date: 2026-11-30 · source: unknown"
+    },
+    {
+      "severity": "review",
+      "title": "OpenSSF Scorecard: SAST scored 0/10",
+      "detail": "SAST tool is not run on all commits -- score normalized to 0",
+      "path": "OpenSSF Scorecard published result",
+      "evidence": "Result date: 2026-11-30 · source: unknown"
+    }
+  ],
+  "counts": {
+    "high": 2,
+    "review": 24,
+    "info": 1
+  },
+  "risk_score": null,
+  "verdict": "Investigate before installing",
+  "fit": {
+    "score": null,
+    "summary": "Signals only; no overall fit score is calculated.",
+    "goal": "Build a Python web API",
+    "stack": "Python",
+    "language": "Python",
+    "purpose_match": 100,
+    "stack_match": [
+      {
+        "stack": "Python",
+        "status": "primary_language_matches",
+        "files_found": 80
+      }
+    ],
+    "maintenance": "recent",
+    "matching_terms": [
+      "api",
+      "python",
+      "web"
+    ],
+    "evidence": [
+      "Exact goal terms found in the repository description or README: api, python, web.",
+      "GitHub lists Python as the primary language, matching requested stack Python.",
+      "Last push was 39 days ago; this measures activity only, not maintainer quality or project health."
+    ],
+    "scoring_method": "Goal overlap counts exact words found in the repository description or README. Stack status uses GitHub's primary-language label and inspected source-file extensions. Maintenance uses the last-push date or archived status. These are separate clues; they are not combined into a fit or necessity score."
+  },
+  "limitations": [
+    "No score can prove a repository is safe or malicious.",
+    "Only a bounded selection of source and configuration files was inspected.",
+    "OSV checks exact versions found in supported lockfiles; floating ranges and unsupported ecosystems are not checked.",
+    "Supported dependency names and exact versions are sent to OSV for advisory matching.",
+    "The public repository name is queried with OpenSSF Scorecard for its published result; that result can be stale or incomplete.",
+    "GitHub CodeQL, secret-scanning, and other security alerts are not queried; access, enablement, supported patterns, and scan scope vary.",
+    "No build, runtime, malware sandbox, or behavior analysis was performed."
+  ]
+}

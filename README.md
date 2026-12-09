@@ -8,11 +8,15 @@ Trying the preview? [Send product feedback](https://github.com/Tarundeep1357/tru
 
 ## Preview
 
-These images show the current website UI. The pricing figures are placeholders. The extension screenshot is a design preview; the extension itself is an unpacked development prototype, not a published store release.
+These images show the current website UI. The homepage preview uses a real TrustPull scan snapshot of `pallets/flask`, captured on 9 December 2026 at commit `49943b5`. It is a dated snapshot, not a live result; see the [full scan data](demo/pallets-flask-snapshot.json). Pricing is still placeholder content, and the extension remains a design preview.
 
 ### Website
 
-![TrustPull website home and repository scan form](screenshots/trustpull-home.png)
+![TrustPull website home and real Flask repository scan snapshot](screenshots/trustpull-home.png)
+
+### Example report from that scan
+
+![TrustPull findings and analysis for the saved pallets/flask scan](screenshots/trustpull-report-flask.png)
 
 ### Browser side panel
 
@@ -36,7 +40,7 @@ The website can also inspect a small ZIP upload in memory. It does not execute r
 
 ## Run the website locally
 
-The website and API use Python's standard library; there are no packages to install. Python 3.9 or later is recommended.
+The website and API use Python 3.9 or later plus `certifi` for trusted HTTPS connections to GitHub and advisory services. Install the one dependency once from the repository root.
 
 ### macOS
 
@@ -46,6 +50,7 @@ The website and API use Python's standard library; there are no packages to inst
    ```sh
    cd /path/to/trustpull
    python3 --version
+   python3 -m pip install -r requirements.txt
    python3 server.py
    ```
 
@@ -59,6 +64,7 @@ The website and API use Python's standard library; there are no packages to inst
    ```powershell
    cd C:\path\to\trustpull
    py --version
+   py -m pip install -r requirements.txt
    py server.py
    ```
 
@@ -128,6 +134,8 @@ The repository includes Vercel Function adapters under `api/` and a `vercel.json
 The free Hobby plan is limited to personal, non-commercial use; review Vercel's current [Hobby terms and limits](https://vercel.com/docs/plans/hobby) before sharing commercially. Vercel Functions have a request-body size ceiling, so ZIP uploads are limited to 4 MB in this preview to leave room for multipart form data. The current extension still targets localhost and is not configured for this deployment. Set Supabase production redirects and auth configuration as described in [AUTH_SETUP.md](AUTH_SETUP.md) before enabling sign-in.
 
 This is for feedback, not unrestricted production traffic. The app's in-memory rate limit is not durable across serverless instances. Add persistent abuse controls, monitoring, privacy and retention terms, and a security review before relying on it as a public security service.
+
+The local development server allows 30 scans per minute per IP by default; Vercel defaults to 8 per minute per function instance. Set `TRUSTPULL_SCAN_LIMIT_PER_MINUTE` to adjust this value (1–120). These in-memory limits are convenience throttles, not durable abuse protection.
 
 ## Development checks
 

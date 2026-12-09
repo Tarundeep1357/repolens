@@ -8,7 +8,7 @@ The extension currently supports **Google Chrome and Microsoft Edge** on macOS a
 
 - macOS or Windows 10/11.
 - A current version of Chrome or Edge.
-- Python 3.9 or later for the local website and API. No Python packages are required.
+- Python 3.9 or later and the `certifi` dependency for the local website and API.
 - Internet access so the API can query public GitHub, OSV, and available Scorecard data.
 
 ## Start the local API
@@ -20,6 +20,7 @@ The extension connects to `http://127.0.0.1:4173` by default. Start the TrustPul
 From Terminal, in the repository folder:
 
 ```sh
+python3 -m pip install -r requirements.txt
 python3 server.py
 ```
 
@@ -28,6 +29,7 @@ python3 server.py
 From PowerShell, in the repository folder:
 
 ```powershell
+py -m pip install -r requirements.txt
 py server.py
 ```
 

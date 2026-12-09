@@ -7,6 +7,7 @@ import json
 import os
 import re
 import hashlib
+import ssl
 import threading
 import time
 import urllib.error
@@ -20,7 +21,13 @@ from datetime import datetime, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+try:
+    import certifi
+except ImportError:
+    certifi = None
+
 ROOT = Path(__file__).resolve().parent
+TLS_CONTEXT = ssl.create_default_context(cafile=certifi.where() if certifi else None)
 
 
 def load_local_env():
@@ -49,6 +56,11 @@ SKIP_DIRS = {".git", "node_modules", "vendor", "dist", "build", "target", "cover
 MAX_ZIP_BYTES = 8 * 1024 * 1024
 MAX_UNPACKED_BYTES = 32 * 1024 * 1024
 MAX_ZIP_ENTRIES = 2_000
+DEFAULT_SCAN_LIMIT = 8 if os.environ.get("VERCEL") == "1" else 30
+try:
+    SCAN_LIMIT_PER_MINUTE = max(1, min(120, int(os.environ.get("TRUSTPULL_SCAN_LIMIT_PER_MINUTE", DEFAULT_SCAN_LIMIT))))
+except ValueError:
+    SCAN_LIMIT_PER_MINUTE = DEFAULT_SCAN_LIMIT
 _hits: dict[str, list[float]] = {}
 _hit_lock = threading.Lock()
 _osv_cache: dict[str, tuple[float, list[dict], str]] = {}
@@ -85,9 +97,14 @@ def parse_repo_url(value: str) -> tuple[str, str]:
 def limited(ip: str) -> bool:
     now = time.time()
     with _hit_lock:
-        recent = [stamp for stamp in _hits.get(ip, []) if now - stamp < 60]
-        if len(recent) >= 8:
-            _hits[ip] = recent
+        for address, stamps in list(_hits.items()):
+            active = [stamp for stamp in stamps if now - stamp < 60]
+            if active:
+                _hits[address] = active
+            else:
+                _hits.pop(address, None)
+        recent = _hits.get(ip, [])
+        if len(recent) >= SCAN_LIMIT_PER_MINUTE:
             return False
         recent.append(now)
         _hits[ip] = recent
@@ -101,7 +118,7 @@ def get_json(url: str) -> dict:
         "User-Agent": "TrustPull-MVP/0.1",
     })
     try:
-        with urllib.request.urlopen(request, timeout=14) as response:
+        with urllib.request.urlopen(request, timeout=14, context=TLS_CONTEXT) as response:
             if response.headers.get("Content-Length", "0").isdigit() and int(response.headers["Content-Length"]) > 5_000_000:
                 raise ScanError("GitHub returned an unexpectedly large response.", 502)
             return json.loads(response.read(5_000_001))
@@ -118,7 +135,7 @@ def get_json(url: str) -> dict:
 def get_text(url: str, max_bytes: int = MAX_FILE_BYTES) -> tuple[str, bool]:
     req = urllib.request.Request(url, headers={"User-Agent": "TrustPull-MVP/0.1", "Accept": "application/vnd.github+json"})
     try:
-        with urllib.request.urlopen(req, timeout=10) as response:
+        with urllib.request.urlopen(req, timeout=10, context=TLS_CONTEXT) as response:
             data = response.read(max_bytes + 1)
         if len(data) > max_bytes:
             return "", False
@@ -131,7 +148,7 @@ def fetch_scorecard(owner: str, repo: str) -> tuple[dict | None, str]:
     url=f"https://api.scorecard.dev/projects/github.com/{urllib.parse.quote(owner,safe='')}/{urllib.parse.quote(repo,safe='')}"
     req=urllib.request.Request(url,headers={"Accept":"application/json","User-Agent":"TrustPull-MVP/0.2"})
     try:
-        with urllib.request.urlopen(req,timeout=8) as response:
+        with urllib.request.urlopen(req,timeout=8,context=TLS_CONTEXT) as response:
             result=json.loads(response.read(1_000_001))
         if not isinstance(result,dict) or not isinstance(result.get("checks"),list):
             return None,"invalid_response"
@@ -312,7 +329,7 @@ def osv_matches(queries: list[dict]) -> tuple[list[dict], str]:
     payload={"queries":[{"package":q["package"],"version":q["version"]} for q in queries]}
     req=urllib.request.Request("https://api.osv.dev/v1/querybatch",data=json.dumps(payload).encode(),headers={"Content-Type":"application/json","Accept":"application/json","User-Agent":"TrustPull-MVP/0.2"},method="POST")
     try:
-        with urllib.request.urlopen(req,timeout=18) as response:
+        with urllib.request.urlopen(req,timeout=18,context=TLS_CONTEXT) as response:
             data=json.loads(response.read(5_000_001))
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
         return [], "unavailable"
@@ -332,7 +349,7 @@ def osv_matches(queries: list[dict]) -> tuple[list[dict], str]:
         vuln_id,query=pair
         req=urllib.request.Request("https://api.osv.dev/v1/vulns/"+urllib.parse.quote(vuln_id,safe=""),headers={"Accept":"application/json","User-Agent":"TrustPull-MVP/0.2"})
         try:
-            with urllib.request.urlopen(req,timeout=10) as response: record=json.loads(response.read(500_001))
+            with urllib.request.urlopen(req,timeout=10,context=TLS_CONTEXT) as response: record=json.loads(response.read(500_001))
         except (urllib.error.URLError,TimeoutError,json.JSONDecodeError,OSError): record={"id":vuln_id}
         return record,query
     advisory_pairs=list(unique.items())
