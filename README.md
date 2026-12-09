@@ -116,7 +116,7 @@ Google, Apple, email/password, and phone-code sign-in flows are wired to Supabas
 
 ## How a scan works and what it can establish
 
-A GitHub scan is pinned to the commit SHA returned by GitHub, then TrustPull fetches a bounded set of tracked text files at that exact commit. It does not clone the repository or execute its code. A ZIP scan is parsed in memory on the server and is also never executed. The report records a scan ID, scanner version, timestamp, commit (for GitHub), inspected-file and byte counts, read failures, and any coverage limits.
+A GitHub scan is pinned to the commit SHA returned by GitHub, then TrustPull fetches a bounded set of tracked text files at that exact commit. It does not clone the repository or execute its code. A ZIP scan is parsed in memory on the server and is also never executed. The report records a scan ID, scanner version, timestamp, commit (for GitHub), inspected-file and byte counts, read failures, and any coverage limits. GitHub metadata requests retry transient network and server errors twice; a persistent unexpected failure gets a reference ID that appears in the UI and server log.
 
 The current checks are a mix of:
 
@@ -125,7 +125,7 @@ The current checks are a mix of:
 3. **External repository signals:** available OpenSSF Scorecard data is shown with its date and source. It can be missing or stale and is not a code scan.
 4. **Optional experimental ML:** a small repository-level model can add a review signal for supported Python and JavaScript-family source. It is not the primary detector, is not independently validated for real-world malware detection, and cannot determine that code is safe.
 
-Every finding has a stable rule ID derived from its title, plus its severity, file/path, explanation, and available evidence. Where possible, the UI links to the exact file at the scanned commit. Severity is for triage, not a probability or risk score.
+Every finding has a stable rule ID derived from its title, plus its severity, file/path, explanation, and available evidence. Where possible, the UI links to the exact file at the scanned commit. Severity is for triage, not a probability or risk score. The report also gives a binary install recommendation: a **NO** means high/review signals remain or scan coverage is incomplete; a cautious **YES** means no configured blockers were found in the supported completed checks. Neither result guarantees safety, and the report tells the user to inspect the evidence.
 
 ### How detection quality is measured
 

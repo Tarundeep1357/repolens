@@ -7,6 +7,7 @@ import json
 import os
 import re
 import hashlib
+import logging
 import ssl
 import uuid
 import threading
@@ -28,6 +29,7 @@ except ImportError:
     certifi = None
 
 ROOT = Path(__file__).resolve().parent
+LOGGER = logging.getLogger("trustpull")
 TLS_CONTEXT = ssl.create_default_context(cafile=certifi.where() if certifi else None)
 
 
@@ -113,24 +115,41 @@ def limited(ip: str) -> bool:
 
 
 def get_json(url: str) -> dict:
-    request = urllib.request.Request(url, headers={
+    """Fetch a bounded JSON object from GitHub, retrying transient failures twice."""
+    headers = {
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "TrustPull-MVP/0.1",
-    })
-    try:
-        with urllib.request.urlopen(request, timeout=14, context=TLS_CONTEXT) as response:
-            if response.headers.get("Content-Length", "0").isdigit() and int(response.headers["Content-Length"]) > 5_000_000:
+        "User-Agent": "TrustPull-MVP/0.2",
+    }
+    for attempt in range(3):
+        request = urllib.request.Request(url, headers=headers)
+        try:
+            with urllib.request.urlopen(request, timeout=14, context=TLS_CONTEXT) as response:
+                length = response.headers.get("Content-Length", "0")
+                if length.isdigit() and int(length) > 5_000_000:
+                    raise ScanError("GitHub returned an unexpectedly large response.", 502)
+                body = response.read(5_000_001)
+            if len(body) > 5_000_000:
                 raise ScanError("GitHub returned an unexpectedly large response.", 502)
-            return json.loads(response.read(5_000_001))
-    except urllib.error.HTTPError as exc:
-        if exc.code == 404:
-            raise ScanError("Repository not found or not public. Private repositories are not supported in this MVP.", 404)
-        if exc.code == 403 or exc.code == 429:
-            raise ScanError("GitHub's public API limit was reached. Try again later or configure a GitHub token before deployment.", 429)
-        raise ScanError(f"GitHub could not return repository data (HTTP {exc.code}).", 502)
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
-        raise ScanError("Could not reach GitHub. Check the connection and try again.", 502) from exc
+            data = json.loads(body)
+            if not isinstance(data, dict):
+                raise ScanError("GitHub returned data in an unexpected format. Try again later.", 502)
+            return data
+        except urllib.error.HTTPError as exc:
+            if exc.code in {500, 502, 503, 504} and attempt < 2:
+                time.sleep(0.3 * (2 ** attempt))
+                continue
+            if exc.code == 404:
+                raise ScanError("Repository not found or not public. Private repositories are not supported in this MVP.", 404)
+            if exc.code == 403 or exc.code == 429:
+                raise ScanError("GitHub's public API limit was reached. Try again later or configure a GitHub token before deployment.", 429)
+            raise ScanError(f"GitHub could not return repository data (HTTP {exc.code}).", 502) from exc
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+            if attempt < 2:
+                time.sleep(0.3 * (2 ** attempt))
+                continue
+            raise ScanError("GitHub did not return a usable response after three attempts. Check the connection and retry.", 502) from exc
+    raise ScanError("GitHub did not return a usable response. Check the connection and retry.", 502)
 
 
 def get_text(url: str, max_bytes: int = MAX_FILE_BYTES) -> tuple[str, bool]:
@@ -388,6 +407,27 @@ def osv_matches(queries: list[dict]) -> tuple[list[dict], str]:
     return findings, result_status
 
 
+def recommend_install(counts: dict, coverage_incomplete: bool, dependency_status: str) -> dict:
+    """Return conservative install guidance; it never claims a repository is safe."""
+    if counts.get("high", 0):
+        title = "NO — hold off before installing"
+        reason = f"{counts['high']} high-attention finding(s) need verification or remediation first."
+        decision = "no"
+    elif counts.get("review", 0):
+        title = "NO — review the findings first"
+        reason = f"{counts['review']} review signal(s) need context; some may be expected behavior, but this scan cannot clear the repository yet."
+        decision = "no"
+    elif coverage_incomplete or dependency_status in {"unavailable", "limited"}:
+        title = "NO — scan coverage is incomplete"
+        reason = "Some files or dependency checks could not be completed, so TrustPull cannot give a positive install recommendation."
+        decision = "no"
+    else:
+        title = "YES, with caution — no configured blockers found"
+        reason = "The configured checks found no high or review findings in the inspected files. This is not proof that the repository is safe."
+        decision = "yes"
+    return {"decision": decision, "title": title, "reason": reason}
+
+
 def analyze(repo: dict, files: list[tuple[str, str]], goal: str, stack: str, tree_truncated: bool, scorecard: dict | None = None, scorecard_status: str = "not_applicable", scan_meta: dict | None = None) -> dict:
     scan_meta = scan_meta or {}
     findings: list[dict] = []
@@ -516,6 +556,8 @@ def analyze(repo: dict, files: list[tuple[str, str]], goal: str, stack: str, tre
     if mismatched_stacks:
         findings.append(finding("info", f"No inspected source files found for: {', '.join(mismatched_stacks)}", f"GitHub lists {language} as the primary language. This is a compatibility clue based on repository metadata and inspected source files, not proof integration is impossible.", "GitHub repository metadata"))
     counts = {level: sum(1 for item in findings if item["severity"] == level) for level in ("high", "review", "info")}
+    coverage_incomplete = bool(scan_meta.get("coverage_limited", False) or tree_truncated)
+    install_recommendation = recommend_install(counts, coverage_incomplete, dependency_status)
     if counts["high"]:
         verdict = "Investigate before installing"
     elif counts["review"]:
@@ -529,6 +571,7 @@ def analyze(repo: dict, files: list[tuple[str, str]], goal: str, stack: str, tre
         "files_inspected": len(files), "tree_truncated": tree_truncated, "findings": findings, "counts": counts,
         "risk_score": None,
         "verdict": verdict,
+        "install_recommendation": {**install_recommendation, "checks_used": ["configured static patterns", "supported exact-version OSV advisories", "scan coverage metadata"]},
         "fit": fit,
         "limitations": ["No score can prove a repository is safe or malicious.", "Only a bounded selection of source and configuration files was inspected.", "OSV checks exact versions found in supported lockfiles; floating ranges and unsupported ecosystems are not checked.", "Supported dependency names and exact versions are sent to OSV for advisory matching.", "The public repository name is queried with OpenSSF Scorecard for its published result; that result can be stale or incomplete.", "GitHub CodeQL, secret-scanning, and other security alerts are not queried; access, enablement, supported patterns, and scan scope vary.", "No build, runtime, malware sandbox, or behavior analysis was performed.", "The current scanner benchmark is a small synthetic regression corpus and does not establish real-world precision or recall."],
     }
@@ -713,8 +756,9 @@ class Handler(SimpleHTTPRequestHandler):
         except (json.JSONDecodeError, UnicodeDecodeError):
             self.send_json(400, {"error": "Request must be valid JSON."})
         except Exception:
-            self.log_error("Unexpected scan error")
-            self.send_json(500, {"error": "The scan failed unexpectedly. Try again later."})
+            incident_id = uuid.uuid4().hex[:10]
+            LOGGER.exception("Unexpected scan failure (%s)", incident_id)
+            self.send_json(500, {"error": "The scan failed unexpectedly. Try again later.", "incident_id": incident_id})
 
     def send_json(self, status: int, payload: dict):
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
