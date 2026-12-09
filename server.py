@@ -8,6 +8,7 @@ import os
 import re
 import hashlib
 import ssl
+import uuid
 import threading
 import time
 import urllib.error
@@ -247,7 +248,8 @@ def file_priority(path: str) -> tuple[int, str]:
 
 
 def finding(level: str, title: str, detail: str, path: str, evidence: str = "") -> dict:
-    return {"severity": level, "title": title, "detail": detail, "path": path, "evidence": evidence[:260]}
+    rule_id = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:80]
+    return {"rule_id": rule_id, "severity": level, "title": title, "detail": detail, "path": path, "evidence": evidence[:260]}
 
 
 def redact(text: str) -> str:
@@ -257,7 +259,7 @@ def redact(text: str) -> str:
     return text
 
 
-def dependency_queries(files: list[tuple[str, str]], limit: int = 120) -> list[dict]:
+def dependency_queries(files: list[tuple[str, str]], limit: int = 120, with_meta: bool = False) -> list[dict] | tuple[list[dict], int, int]:
     """Extract exact versions from lockfiles only; floating manifest ranges are not resolvable here."""
     packages: dict[tuple[str, str, str], dict] = {}
     for path, text in files:
@@ -314,7 +316,11 @@ def dependency_queries(files: list[tuple[str, str]], limit: int = 120) -> list[d
                         packages[key]={"package":{"name":key[1],"ecosystem":"Packagist"},"version":version,"name":name,"version_label":version,"lockfile":path}
         except (ValueError, TypeError, AttributeError, KeyError):
             continue
-    return list(packages.values())[:limit]
+    values = list(packages.values())
+    selected = values[:limit]
+    if with_meta:
+        return selected, len(values), max(0, len(values) - len(selected))
+    return selected
 
 
 def osv_matches(queries: list[dict]) -> tuple[list[dict], str]:
@@ -468,9 +474,9 @@ def analyze(repo: dict, files: list[tuple[str, str]], goal: str, stack: str, tre
             pass
     if stale_days is not None and stale_days > 730:
         findings.append(finding("review", "No recent push activity", f"The latest recorded push was about {stale_days // 30} months ago. Quiet projects can still be healthy; check open issues and release history.", "GitHub repository metadata"))
-    queries=dependency_queries(files)
+    queries,dependency_candidate_count,dependency_omitted=dependency_queries(files,with_meta=True)
     dependency_findings,dependency_status=osv_matches(queries)
-    if dependency_status=="complete" and len(queries)>=120: dependency_status="limited"
+    if dependency_omitted or (dependency_status=="complete" and len(queries)>=120): dependency_status="limited"
     findings.extend(dependency_findings)
     selected_checks={"Vulnerabilities","Token-Permissions","Pinned-Dependencies","Dangerous-Workflow","Branch-Protection","Signed-Releases","Binary-Artifacts","SAST","Security-Policy","Packaging"}
     scorecard_checks=[]
@@ -518,13 +524,13 @@ def analyze(repo: dict, files: list[tuple[str, str]], goal: str, stack: str, tre
         verdict = "No configured signals found"
     return {
         "repository": {"full_name": repo.get("full_name"), "description": repo.get("description"), "url": repo.get("html_url"), "default_branch": repo.get("default_branch"), "language": language, "stars": repo.get("stargazers_count", 0), "forks": repo.get("forks_count", 0), "license": (repo.get("license") or {}).get("spdx_id"), "archived": bool(repo.get("archived")), "pushed_at": pushed, "updated_at": repo.get("updated_at"), "open_issues": repo.get("open_issues_count", 0)},
-        "scanned_at": datetime.now(timezone.utc).isoformat(), "checks": ["tracked source and configuration files", "install scripts", "GitHub Actions permissions", "credential-shaped strings", "license and maintenance signals", "exact-version dependencies checked against OSV", "PowerShell, encoded-execution, and mining indicators"],
-        "layers": {"github_security_alerts":"not_queried","repository_metadata":"complete","static_patterns":"limited" if scan_meta.get("coverage_limited",False) or tree_truncated else "complete","osv_advisories":dependency_status,"exact_dependency_versions_checked":len(queries),"matched_advisories":len(dependency_findings),"scorecard":{"status":scorecard_status,"score":scorecard.get("score") if scorecard else None,"date":scorecard.get("date") if scorecard else None,"source":scorecard.get("source") if scorecard else None,"checks":scorecard_checks},"source_files_inspected":sum(1 for path,_ in files if path.lower().endswith(SOURCE_SUFFIXES)),"candidate_files":scan_meta.get("candidate_files",len(files)),"files_cap":MAX_FILES,"file_read_failures":scan_meta.get("file_read_failures",0),"bytes_inspected":scan_meta.get("bytes_inspected",sum(len(text.encode("utf-8",errors="replace")) for _,text in files)),"commit_sha":scan_meta.get("commit_sha"),"coverage_limited":bool(scan_meta.get("coverage_limited",False) or tree_truncated),"ml_model":{"status":ml_status,"score":ml_probability,"threshold":ml_threshold,"known_features":ml_features,"files_scored":len(ml_supported_files)},"sandbox":"not_run"},
+        "scan_id": str(uuid.uuid4()), "scanner_version": "0.2.1", "scanned_at": datetime.now(timezone.utc).isoformat(), "checks": ["tracked source and configuration files", "install scripts", "GitHub Actions permissions", "credential-shaped strings", "license and maintenance signals", "exact-version dependencies checked against OSV", "PowerShell, encoded-execution, and mining indicators"],
+        "layers": {"github_security_alerts":"not_queried","repository_metadata":"complete","static_patterns":"limited" if scan_meta.get("coverage_limited",False) or tree_truncated else "complete","osv_advisories":dependency_status,"exact_dependency_versions_checked":len(queries),"dependency_versions_seen":dependency_candidate_count,"dependency_versions_omitted":dependency_omitted,"matched_advisories":len(dependency_findings),"scorecard":{"status":scorecard_status,"score":scorecard.get("score") if scorecard else None,"date":scorecard.get("date") if scorecard else None,"source":scorecard.get("source") if scorecard else None,"checks":scorecard_checks},"source_files_inspected":sum(1 for path,_ in files if path.lower().endswith(SOURCE_SUFFIXES)),"candidate_files":scan_meta.get("candidate_files",len(files)),"files_cap":MAX_FILES,"file_read_failures":scan_meta.get("file_read_failures",0),"candidate_files_omitted":max(0,scan_meta.get("candidate_files",len(files))-MAX_FILES),"bytes_inspected":scan_meta.get("bytes_inspected",sum(len(text.encode("utf-8",errors="replace")) for _,text in files)),"commit_sha":scan_meta.get("commit_sha"),"coverage_limited":bool(scan_meta.get("coverage_limited",False) or tree_truncated),"ml_model":{"status":ml_status,"score":ml_probability,"threshold":ml_threshold,"known_features":ml_features,"files_scored":len(ml_supported_files)},"sandbox":"not_run"},
         "files_inspected": len(files), "tree_truncated": tree_truncated, "findings": findings, "counts": counts,
         "risk_score": None,
         "verdict": verdict,
         "fit": fit,
-        "limitations": ["No score can prove a repository is safe or malicious.", "Only a bounded selection of source and configuration files was inspected.", "OSV checks exact versions found in supported lockfiles; floating ranges and unsupported ecosystems are not checked.", "Supported dependency names and exact versions are sent to OSV for advisory matching.", "The public repository name is queried with OpenSSF Scorecard for its published result; that result can be stale or incomplete.", "GitHub CodeQL, secret-scanning, and other security alerts are not queried; access, enablement, supported patterns, and scan scope vary.", "No build, runtime, malware sandbox, or behavior analysis was performed."],
+        "limitations": ["No score can prove a repository is safe or malicious.", "Only a bounded selection of source and configuration files was inspected.", "OSV checks exact versions found in supported lockfiles; floating ranges and unsupported ecosystems are not checked.", "Supported dependency names and exact versions are sent to OSV for advisory matching.", "The public repository name is queried with OpenSSF Scorecard for its published result; that result can be stale or incomplete.", "GitHub CodeQL, secret-scanning, and other security alerts are not queried; access, enablement, supported patterns, and scan scope vary.", "No build, runtime, malware sandbox, or behavior analysis was performed.", "The current scanner benchmark is a small synthetic regression corpus and does not establish real-world precision or recall."],
     }
 
 

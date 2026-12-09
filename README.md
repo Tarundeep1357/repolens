@@ -114,13 +114,30 @@ See [extension/README.md](extension/README.md) for extension-specific details an
 
 Google, Apple, email/password, and phone-code sign-in flows are wired to Supabase, but they are inactive until a Supabase project and providers are configured. Set `SUPABASE_URL` and `SUPABASE_ANON_KEY` as environment variables and follow [AUTH_SETUP.md](AUTH_SETUP.md). Sign-in does not currently gate scans or protect reports. Billing and trial enrollment are not connected; pricing shown in the UI is illustrative only.
 
+## How a scan works and what it can establish
+
+A GitHub scan is pinned to the commit SHA returned by GitHub, then TrustPull fetches a bounded set of tracked text files at that exact commit. It does not clone the repository or execute its code. A ZIP scan is parsed in memory on the server and is also never executed. The report records a scan ID, scanner version, timestamp, commit (for GitHub), inspected-file and byte counts, read failures, and any coverage limits.
+
+The current checks are a mix of:
+
+1. **Exact-version advisory matching:** supported lockfile entries are submitted to OSV. This identifies published advisories matching package/version data; it does not prove exploitability in this application. At most 120 distinct package versions are queried and at most 20 advisory records are expanded per scan. Reports disclose capped or omitted results.
+2. **In-house static patterns:** selected secret-shaped strings, install hooks, shell and dynamic-execution calls, and GitHub Actions settings are matched in inspected text. These are heuristics and can miss variants or flag harmless examples. Evidence is redacted for recognized credential formats, but users should not upload private repositories or secrets.
+3. **External repository signals:** available OpenSSF Scorecard data is shown with its date and source. It can be missing or stale and is not a code scan.
+4. **Optional experimental ML:** a small repository-level model can add a review signal for supported Python and JavaScript-family source. It is not the primary detector, is not independently validated for real-world malware detection, and cannot determine that code is safe.
+
+Every finding has a stable rule ID derived from its title, plus its severity, file/path, explanation, and available evidence. Where possible, the UI links to the exact file at the scanned commit. Severity is for triage, not a probability or risk score.
+
+### How detection quality is measured
+
+The checked-in offline benchmark is a small **synthetic regression corpus**. It helps catch changes to the configured patterns; it is not representative of real repositories and does not establish production precision, recall, or malware-detection accuracy. Do not advertise a percentage accuracy based on it. Before making reliability claims, expand to a legally usable corpus with independently reviewed labels, include diverse languages and benign lookalikes, report false positives and false negatives separately, and have an independent security reviewer assess the methodology. See the benchmark commands below.
+
 ## Important security and product limits
 
-TrustPull is a functional MVP, not a production security service. Static pattern checks can miss harmful behavior and can flag benign code. Dependency advisories indicate known published issues, not whether a vulnerable component is exploitable in a specific project. Scorecard data may be absent, stale, or incomplete. A scan does not execute code, inspect binaries, sandbox a build, verify provenance, examine full Git history, resolve every dependency ecosystem, or retrieve private GitHub CodeQL and secret-scanning alerts. A missing finding does not mean a repository is clean. Only public GitHub repositories are supported, and API limits apply.
+TrustPull is a functional MVP, not a production security service. Static pattern checks can miss harmful behavior and can flag benign code. Dependency advisories indicate known published issues, not whether a vulnerable component is exploitable in a specific project. Scorecard data may be absent, stale, or incomplete. A scan does not execute code, inspect binaries, sandbox a build, verify provenance, examine full Git history, resolve every dependency ecosystem, or retrieve private GitHub CodeQL and secret-scanning alerts. A missing finding does not mean a repository is clean. Only public GitHub repositories are supported, and API limits apply. The source-pattern checks are TrustPull heuristics; no independently reviewed real-world detection rate has been established.
 
 The scanner bounds source inspection to 2,000 eligible files and 32 MB of text per scan. ZIP reviews are limited to 8 MB compressed locally (4 MB in the Vercel preview), 32 MB expanded, 2,000 entries, and selected text files. Reports indicate when a limit is reached. ZIP contents are processed in memory and are not executed or saved by the server. The experimental TF-IDF/logistic-regression model is a separate, limited signal for supported Python and JavaScript-family files; it is not a malware verdict. See [AI_MODEL_PLAN.md](AI_MODEL_PLAN.md) and [MODEL_TRAINING.md](MODEL_TRAINING.md).
 
-Before unrestricted public use, the service needs production-grade rate limiting, monitoring, deployment hardening, a privacy and retention policy, security review, and incident response. Do not use a TrustPull result as the sole basis for running untrusted code.
+Before company reliance or unrestricted public use, TrustPull still needs durable abuse controls across serverless instances, queue-backed scan isolation, security and privacy review, a retention/deletion policy, operational monitoring and incident response, and independent detection-quality evaluation. Integrations with mature secret/SAST/SCA scanners, binary analysis, sandboxing, and signed provenance checks are not implemented in this version. Do not use a TrustPull result as the sole basis for running untrusted code.
 
 ## Deploy a feedback preview on Vercel
 
@@ -139,7 +156,7 @@ The local development server allows 30 scans per minute per IP by default; Verce
 
 ## Development checks
 
-The repository includes an offline scanner benchmark and unit tests. To run them locally:
+The repository includes an offline synthetic regression benchmark and unit tests. These check implementation behavior, not real-world detection accuracy. To run them locally:
 
 ```sh
 python3 benchmarks/run_scanner_benchmark.py --strict
